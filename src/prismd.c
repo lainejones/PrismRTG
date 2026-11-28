@@ -2117,13 +2117,32 @@ static BOOL pending_begin(void)
     return ok;
 }
 
-static void pending_end(struct Screen *s)
+/* The colours a screen was opened with (SA_Colors32) at full precision.
+ * Intuition loads them before the screen can be found from its ViewPort,
+ * so the LoadRGB32 patch does not see whose they are, and on ECS the
+ * ColorMap then gives back 4 bits a gun: every pen of a 256-colour palette
+ * drawn on a 16/32-bit screen came out posterised (p96cts on the A2000).
+ * ps_colours still drops an entry the ColorMap no longer agrees with.
+ * Lock held. */
+static void record_open_colours(struct PScreen *ps, struct TagItem *tags, struct TagItem *ext)
+{
+    const ULONG *q = (const ULONG *)tag_data(tags, ext, SA_Colors32, 0);
+    while (q && *q) {
+        ULONG cnt = *q >> 16, first = *q & 0xffff, k;
+        q++;
+        for (k = 0; k < cnt; k++, q += 3)
+            ps_record(ps, first + k, q[0], q[1], q[2]);
+    }
+}
+
+static void pending_end(struct Screen *s, struct TagItem *tags, struct TagItem *ext)
 {
     struct PScreen *ps = pending.ps;
     if (ps) {
         if (s) {
             ps->screen = s;
             LOCK();
+            record_open_colours(ps, tags, ext);
             palette_update(&s->ViewPort);       /* fill a 16-bit pen table */
             ReleaseSemaphore(&lock);
             dbg("  screen %lx opened by Intuition on %s, %s\n", (ULONG)s,
@@ -2282,7 +2301,7 @@ tags:
     if (viaHook) {
         if (s && !pending.ps)
             dbg("  screen %lx: Intuition didn't take a Prism bitmap\n", (ULONG)s);
-        pending_end(s);
+        pending_end(s, tags, ext);
         return s;
     }
     if (!s) {
@@ -2293,6 +2312,7 @@ tags:
         (ULONG)ps->pbm->bm, ps->pbm->inVram ? "in VRAM" : "in fast RAM");
     ps->screen = s;
     LOCK();
+    record_open_colours(ps, tags, ext);
     palette_update(&s->ViewPort);               /* fill a 16-bit pen table */
     ReleaseSemaphore(&lock);
     return s;
@@ -2415,7 +2435,7 @@ static struct Screen *P_OpenScreenTagList(struct NewScreen *ns __asm("a0"),
         BOOL watch = pending_begin();
         s = (struct Screen *)c_a0a1(o_OpenScreenTagList, IntuitionBase, ns, tags);
         if (watch)
-            pending_end(s);
+            pending_end(s, tags, ext);
     }
     LEAVE();
     return s;
@@ -2469,7 +2489,7 @@ static struct Screen *P_OpenScreen(struct NewScreen *ns __asm("a0"))
         BOOL watch = pending_begin();
         s = (struct Screen *)c_a0(o_OpenScreen, IntuitionBase, ns);
         if (watch)
-            pending_end(s);
+            pending_end(s, NULL, ext);
     }
     LEAVE();
     return s;
