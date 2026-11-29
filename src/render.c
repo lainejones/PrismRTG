@@ -3304,6 +3304,66 @@ static BOOL in_one_piece(struct Layer *L, WORD x0, WORD y0, WORD x1, WORD y1, WO
     return FALSE;
 }
 
+/* A simple-refresh layer keeps no pixels for its hidden parts, and the ROM's
+ * ClipBlit leaves the places they would land on as they are (no damage
+ * list, unlike ScrollRaster: tools/clipdamage). The parts of the source
+ * rectangle that have pixels, as a region relative to the rectangle's
+ * corner, or NULL when all of it has (or the layer keeps its pixels, or
+ * there is no memory: everything is copied then, as before). */
+static __attribute__((noinline)) struct Region *clip_seen(struct Layer *L, WORD x0, WORD y0, WORD w, WORD h)
+{
+    struct Region *rg;
+    struct RegionRectangle *rr;
+    struct ClipRect *cr;
+    struct Rectangle rc;
+    LONG area = 0;
+    BOOL ok = TRUE;
+
+    if (!L || !(L->Flags & LAYERSIMPLE) || !(rg = NewRegion()))
+        return NULL;
+    LockLayerRom(L);
+    x0 += L->bounds.MinX - L->Scroll_X;
+    y0 += L->bounds.MinY - L->Scroll_Y;
+    for (cr = L->ClipRect; ok && cr; cr = cr->Next) {
+        if (cr->obscured && !cr->BitMap)
+            continue;
+        rc.MinX = cr->bounds.MinX - x0; rc.MinY = cr->bounds.MinY - y0;
+        rc.MaxX = cr->bounds.MaxX - x0; rc.MaxY = cr->bounds.MaxY - y0;
+        if (rc.MinX < 0) rc.MinX = 0;
+        if (rc.MinY < 0) rc.MinY = 0;
+        if (rc.MaxX > w - 1) rc.MaxX = w - 1;
+        if (rc.MaxY > h - 1) rc.MaxY = h - 1;
+        if (rc.MinX <= rc.MaxX && rc.MinY <= rc.MaxY)
+            ok = OrRectRegion(rg, &rc);
+    }
+    UnlockLayerRom(L);
+    for (rr = rg->RegionRectangle; rr; rr = rr->Next)
+        area += (LONG)(rr->bounds.MaxX - rr->bounds.MinX + 1) * (rr->bounds.MaxY - rr->bounds.MinY + 1);
+    if (!ok || area == (LONG)w * h) {
+        DisposeRegion(rg);
+        return NULL;
+    }
+    return rg;
+}
+
+/* the buffer out to a planar bitmap without a layer (lock held): all of
+ * it, or only the pieces in seen */
+static __attribute__((noinline)) void clip_put(struct Region *seen, struct Surf *tmp, struct Surf *d,
+                                               WORD dx, WORD dy, WORD w, WORD h, UBYTE mt, UBYTE mask)
+{
+    struct RegionRectangle *rr;
+
+    if (!seen) {
+        blit(tmp, 0, 0, d, dx, dy, w, h, mt, mask);
+        return;
+    }
+    for (rr = seen->RegionRectangle; rr; rr = rr->Next) {
+        WORD x0 = seen->bounds.MinX + rr->bounds.MinX, y0 = seen->bounds.MinY + rr->bounds.MinY;
+        blit(tmp, x0, y0, d, dx + x0, dy + y0, rr->bounds.MaxX - rr->bounds.MinX + 1,
+             rr->bounds.MaxY - rr->bounds.MinY + 1, mt, mask);
+    }
+}
+
 /* ClipBlit(srcRP a0, xSrc d0, ySrc d1, dstRP a1, xDest d2, yDest d3,
  *          xSize d4, ySize d5, minterm d6): source rectangle through the
  * source's clipping into a buffer in the source's format, then out through
@@ -3317,6 +3377,7 @@ LONG h_ClipBlit(struct Regs *r)
     struct RastPort *srp = (struct RastPort *)r->a[0], *drp = (struct RastPort *)r->a[1];
     WORD sx = RW(0), sy = RW(1), dx = RW(2), dy = RW(3), w = RW(4), h = RW(5);
     struct PBitMap *sp, *dp;
+    struct Region *seen;
     struct Surf tmp;
     struct GrabCtx g;
     struct BlitCtx b;
@@ -3342,14 +3403,16 @@ LONG h_ClipBlit(struct Regs *r)
             tmp.bpr = (ULONG)w * tmp.bpp; tmp.w = w; tmp.h = h;
             if (!(tmp.pix = AllocVec(tmp.bpr * h, MEMF_ANY | MEMF_CLEAR)))
                 return 1;
+            seen = clip_seen(srp->Layer, sx, sy, w, h);
             g.dst = &tmp; g.x0 = sx; g.y0 = sy;
             clip_rp(srp, sx, sy, sx + w - 1, sy + h - 1, grab_cb, &g);
             blit_settle();                       /* the planar side: the blitter's */
             ObtainSemaphore(&lock);
             pixelGen++;
             surf_of(drp->BitMap, &d);
-            blit(&tmp, 0, 0, &d, dx, dy, w, h, (UBYTE)r->d[6], drp->Mask);
+            clip_put(seen, &tmp, &d, dx, dy, w, h, (UBYTE)r->d[6], drp->Mask);
             ReleaseSemaphore(&lock);
+            if (seen) DisposeRegion(seen);
             FreeVec(tmp.pix);
         } else {
             surf_of(srp->BitMap, &b.src);
@@ -3396,12 +3459,26 @@ LONG h_ClipBlit(struct Regs *r)
     tmp.h = h;
     if (!(tmp.pix = AllocVec(tmp.bpr * h, MEMF_ANY | MEMF_CLEAR)))
         return 1;
+    seen = clip_seen(srp->Layer, sx, sy, w, h);
     g.dst = &tmp; g.x0 = sx; g.y0 = sy;
     clip_rp(srp, sx, sy, sx + w - 1, sy + h - 1, grab_cb, &g);
     b.src = tmp;
-    b.sx = 0; b.sy = 0; b.dx = dx; b.dy = dy;
     b.mt = (UBYTE)r->d[6]; b.mask = drp->Mask; b.amask = NULL; b.srcbm = NULL;
-    clip_rp(drp, dx, dy, dx + w - 1, dy + h - 1, blit_cb, &b);
+    if (!seen) {
+        b.sx = 0; b.sy = 0; b.dx = dx; b.dy = dy;
+        clip_rp(drp, dx, dy, dx + w - 1, dy + h - 1, blit_cb, &b);
+    } else {
+        /* only the pieces that had pixels (here, not in a function of its
+         * own: this chain is the deepest one in tests/stack_audit.sh) */
+        struct RegionRectangle *rr;
+        for (rr = seen->RegionRectangle; rr; rr = rr->Next) {
+            b.sx = seen->bounds.MinX + rr->bounds.MinX; b.sy = seen->bounds.MinY + rr->bounds.MinY;
+            b.dx = dx + b.sx; b.dy = dy + b.sy;
+            clip_rp(drp, b.dx, b.dy, b.dx + rr->bounds.MaxX - rr->bounds.MinX,
+                    b.dy + rr->bounds.MaxY - rr->bounds.MinY, blit_cb, &b);
+        }
+        DisposeRegion(seen);
+    }
     FreeVec(tmp.pix);
     return 1;
 }

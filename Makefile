@@ -130,7 +130,7 @@ $(eval $(call prog,PrismShow,tools/prismshow.c))
 TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmreq lastalert \
         wintest prismlog copperlists p96test cgxtest mirrortest trapwatch tmpltest ropcheck \
         vrampeek bigpointer movebench dragcheck dopusscreen busydraw stftest vramcheck \
-        prismstate pencheck icondraw scrolldamage
+        prismstate pencheck icondraw scrolldamage clipdamage
 $(foreach t,$(TOOLS),$(eval $(call prog,$(t),tools/$(t).c)))
 $(eval $(call prog,cgxbench,tools/cgxbench.c,,-lm))
 $(eval $(call prog,muitime,tools/muitime.c,,-lm))
