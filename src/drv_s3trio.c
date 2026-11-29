@@ -569,9 +569,12 @@ static BOOL ge_idle(struct PrismBoard *b)
     return FALSE;
 }
 
+/* Not once the engine is given up on: on a bridge that does not pass its
+ * ports on, the status reads busy for ever, and every call would sit out
+ * the whole timeout. */
 static void s3_WaitBlit(struct PrismBoard *b)
 {
-    if (((struct S3Priv *)b->priv)->bpp)
+    if (((struct S3Priv *)b->priv)->bpp && !(b->flags & PBF_ACCEL_BROKEN))
         ge_idle(b);
 }
 
