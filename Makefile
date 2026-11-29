@@ -167,7 +167,7 @@ $(eval $(call driver,UAEGFX,src/drv_uaegfx.c src/rtg_ops.c))
 $(eval $(call driver,SAGA,src/drv_saga.c))
 # the MiSTer Minimig-AGA core's RTG frame buffer: BOARD=MINIMIG
 $(eval $(call driver,MINIMIG,src/drv_minimig.c))
-# the S3 Trio64 PCI driver (through openpci.library): emulation only so far, built but not packaged; BOARD=S3TRIO
+# the S3 Trio64 PCI driver (through openpci.library): packaged from 1.5b1, emulation-tested only; BOARD=S3TRIO
 $(eval $(call driver,S3TRIO,src/drv_s3trio.c))
 # the template for new drivers must keep building (it is not packaged)
 $(eval $(call driver,TEMPLATE,src/drv_template.c,$(O)/template))
@@ -189,7 +189,7 @@ LHA   = $(O)/PrismRTG-$(RELEASE).lha
 PKG_IN   = PrismD PrismPrefs PrismSetup PrismProbe PrismImport Picasso96API.library PrismMon \
            PrismBench PrismTest \
            $(if $(HAVE_AMISSL),PrismUpdate) \
-           $(foreach d,PICASSO2 ZZ9000 Z3660 P96 UAEGFX SAGA MINIMIG,Drivers/$(d).driver)
+           $(foreach d,PICASSO2 ZZ9000 Z3660 P96 UAEGFX SAGA MINIMIG S3TRIO,Drivers/$(d).driver)
 CHECK_IN = tmpltest p96test vramcheck PrismBench PrismProbe PrismTest prismdiag lastalert prismstate
 
 pkg: $(PKG)

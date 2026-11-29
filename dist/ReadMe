@@ -49,6 +49,12 @@ Using it
   own built-in cybergraphics.library and Picasso96API.library.
 
 New in 1.5 beta 1
+  A first driver for a PCI card: the S3 Trio64 behind an Amiga PCI bridge
+  that openpci.library knows (S3TRIO.driver), 8, 15, 16 and 32 bits up
+  to 1024x768, with fills and copies on the card's drawing engine. It has
+  only run on WinUAE's emulated Prometheus so far, never on a real card:
+  set BOARD=S3TRIO in ENVARC:Prism.prefs to try it, and please report how
+  it goes.
   Drawing now matches graphics.library in more of the corners that
   codewiz's p96cts conformance suite checks:
   - ScrollRaster in a simple-refresh window that another window partly
