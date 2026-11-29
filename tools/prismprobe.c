@@ -40,6 +40,84 @@ struct ExpansionBase *ExpansionBase;
 extern struct ExecBase *SysBase;
 extern struct GfxBase *GfxBase;
 
+/* ---- PCI cards, through openpci.library when it is installed: the calls
+ * by their published vector offsets (openpci.fd), as the S3TRIO driver
+ * makes them ---------------------------------------------------------- */
+#include <utility/tagitem.h>
+#include <inline/macros.h>
+static struct Library *OpenPciBase;
+#define PRM_Vendor         0x6EDA0000UL
+#define PRM_Device         0x6EDA0001UL
+#define PRM_Revision       0x6EDA0002UL
+#define PRM_Class          0x6EDA0003UL
+#define PRM_SubClass       0x6EDA0004UL
+#define PRM_BoardOwner     0x6EDA0005UL
+#define PRM_SlotNumber     0x6EDA0006UL
+#define PRM_FunctionNumber 0x6EDA0007UL
+#define PRM_BusNumber      0x6EDA0008UL
+#define PRM_LegacyIOSpace  0x6EDA000EUL
+#define PRM_MemoryAddr0    0x6EDA0010UL
+#define PRM_MemorySize0    0x6EDA0020UL
+#define pci_find_device(vendor, device, prev) \
+    LP3(0x5a, APTR, pci_find_device, ULONG, vendor, d0, ULONG, device, d1, APTR, prev, a0, , OpenPciBase)
+#define GetBoardAttrsA(dev, tags) \
+    LP2(0xd2, ULONG, GetBoardAttrsA, APTR, dev, a0, struct TagItem *, tags, a1, , OpenPciBase)
+#define OPENPCI_LAST_LVO   0xd8             /* GetBoardAttrsA: release 3 and up */
+
+/* a card the S3TRIO driver takes (src/drv_s3trio.c) */
+static const char *pci_known(ULONG vendor, ULONG device)
+{
+    if (vendor != 0x5333) return NULL;
+    switch (device) {
+    case 0x8811: return "S3 Trio64 -> s3trio driver";
+    case 0x5631: return "S3 ViRGE -> s3trio driver";
+    case 0x8a01: return "S3 ViRGE/DX, /GX -> s3trio driver";
+    }
+    return NULL;
+}
+
+/* The PCI devices openpci.library lists, one line each (two in the
+ * report). Returns how many PrismRTG can drive; *count gets them all, -1
+ * without the library. */
+static int pci_lines(FILE *f, BOOL full, int *count)
+{
+    APTR dev = NULL;
+    int n = 0, ours = 0;
+
+    *count = -1;
+    if (!(OpenPciBase = OpenLibrary("openpci.library", 0)))
+        return 0;
+    if (OpenPciBase->lib_NegSize >= OPENPCI_LAST_LVO) {
+        while ((dev = pci_find_device(~0UL, ~0UL, dev))) {
+            ULONG vendor = 0, device = 0, rev = 0, cls = 0, sub = 0, owner = 0, bus = 0, slot = 0, fn = 0;
+            ULONG mem = 0, size = 0, io = 0;
+            struct TagItem attrs[] = {
+                { PRM_Vendor, (ULONG)&vendor }, { PRM_Device, (ULONG)&device }, { PRM_Revision, (ULONG)&rev },
+                { PRM_Class, (ULONG)&cls }, { PRM_SubClass, (ULONG)&sub }, { PRM_BoardOwner, (ULONG)&owner },
+                { PRM_BusNumber, (ULONG)&bus }, { PRM_SlotNumber, (ULONG)&slot }, { PRM_FunctionNumber, (ULONG)&fn },
+                { PRM_MemoryAddr0, (ULONG)&mem }, { PRM_MemorySize0, (ULONG)&size }, { PRM_LegacyIOSpace, (ULONG)&io },
+                { TAG_DONE, 0 } };
+            const char *k;
+
+            GetBoardAttrsA(dev, attrs);
+            k = pci_known(vendor, device);
+            fprintf(f, " PCI %lu:%lu.%lu  %04lx:%04lx rev $%02lx class $%02lx%02lx @ $%08lx size $%08lx [%s] %s\n",
+                    (unsigned long)bus, (unsigned long)slot, (unsigned long)fn, (unsigned long)vendor,
+                    (unsigned long)device, (unsigned long)rev, (unsigned long)cls, (unsigned long)sub,
+                    (unsigned long)mem, (unsigned long)size, owner ? "in use" : "free", k ? k : "");
+            if (full)
+                fprintf(f, "            I/O space @ $%08lx  owner $%08lx  PrismRTG: %s\n", (unsigned long)io,
+                        (unsigned long)owner, k ? k : "not a card PrismRTG knows");
+            n++;
+            if (k) ours++;
+        }
+        *count = n;
+    }
+    CloseLibrary(OpenPciBase);
+    OpenPciBase = NULL;
+    return ours;
+}
+
 #define ISSUE_URL "https://github.com/lainejones/PrismRTG/issues/new?template=card-report.yml"
 
 static const char *known(UWORD mfr, UBYTE prod)
@@ -262,6 +340,15 @@ static void report(FILE *f)
     }
     fprintf(f, "%d board(s)\n", n);
     minimig_lines(f);
+    {
+        int pci;
+        fprintf(f, "\n== PCI devices (openpci.library: bus:slot.function, vendor:device, class, first memory range)\n");
+        pci_lines(f, TRUE, &pci);
+        if (pci < 0)
+            fprintf(f, "no openpci.library (version 3 or newer): PCI cards are not looked for\n");
+        else
+            fprintf(f, "%d PCI device(s)\n", pci);
+    }
 
     fprintf(f, "\n== PrismRTG\n");
     Forbid();
@@ -355,6 +442,12 @@ int main(int argc, char **argv)
     }
     if (minimig_lines(stdout) && !FindConfigDev(NULL, 0x139c, 0x30))
         ours++;
+    {
+        int pci;
+        ours += pci_lines(stdout, FALSE, &pci);
+        if (pci >= 0)
+            n += pci;
+    }
     printf("%d board(s), %d usable by Prism\n", n, ours);
 
     if (rep) {

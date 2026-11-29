@@ -648,7 +648,10 @@ brackets; the exact files and revisions are listed in
 * **PCem** via WinUAE (GPL-2.0), **mheyer32** -
   [p96drivers](https://github.com/mheyer32/p96drivers), and **Thomas
   Richter** - openpci.library and its documentation: the S3 Trio64's
-  registers and how a PCI card is found behind an Amiga PCI bridge, for
+  registers and how a PCI card is found behind an Amiga PCI bridge, and
+  **The XFree86 Project and the X.org s3virge driver's authors** -
+  [xf86-video-s3virge](https://gitlab.freedesktop.org/xorg/driver/xf86-video-s3virge)
+  (MIT): the S3 ViRGE's set-up, streams processor and drawing engine, for
   the S3TRIO driver ([docs/s3-trio64-hw.md](docs/s3-trio64-hw.md)).
 
 Programs talk to PrismRTG through the cybergraphics and Picasso96

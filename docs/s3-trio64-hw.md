@@ -1,4 +1,4 @@
-# S3 Trio64 on a PCI bridge: hardware notes
+# S3 Trio64 and ViRGE on a PCI bridge: hardware notes
 
 What the native `S3TRIO` driver (`src/drv_s3trio.c`) is written from.
 Facts only; no code was taken over. The sources:
@@ -10,6 +10,10 @@ Facts only; no code was taken over. The sources:
   read for register numbers and values only). Its S3Trio64.card runs on
   real cards behind Amiga PCI bridges, so where it and the emulator
   disagree, both are written down.
+* **xf86-video-s3virge**, the X.org ViRGE driver, commit `b5259f9`
+  (MIT/X11; `src/s3v_driver.c`, `s3v_macros.h`, `regs3v.h`, `newmmio.h`)
+  and **WinUAE** 6.0.2's `pcem/vid_s3_virge.cpp` (GPL-2.0), for the ViRGE
+  (§9).
 * **openpci.library 40.16** (Thomas Richter, Aminet
   `driver/other/openpci68k.lha`): `Development/openpci.doc`, `openpci.fd`,
   `Include/libraries/pcitags.h`.
@@ -253,7 +257,103 @@ come into it.
 * Register `$D` holds 1 MB base offsets for source and destination
   (`vid_s3.cpp` 1828-1838); the driver keeps them 0.
 
-## 9. Not used yet
+## 9. The ViRGE (86C325) and ViRGE/DX, /GX (86C375, 86C385)
+
+The same driver takes these cards: PCI device `$5631` (ViRGE) and `$8A01`
+(ViRGE/DX and /GX), with CR2D/CR2E holding the same two bytes
+(`s3v_pciids.h`; `vid_s3_virge.cpp` 4024-4027, 4125-4128). The VGA core,
+the CRTC with its S3 overflow bits, the palette DAC and the power bits
+are the Trio64's (§2-§6). What differs:
+
+**Status: the ViRGE has run in WinUAE ("Virge [PCI]", which is the
+86C325). The ViRGE/DX and /GX lines are from the X.org driver alone:
+WinUAE has no such card, and nothing has run on a real one.**
+
+### 9.1 The BAR and the registers
+
+* BAR 0 is 64 MB. The frame buffer is at 0, and with **CR53 bit 3** set
+  the chip's registers are at **+16 MB** (`$1000000`), 64 KB of them,
+  little-endian ("new MMIO": `newmmio.h` 48-49; `vid_s3_virge.cpp`
+  833-834). The driver writes them as 32-bit values with the bytes
+  swapped. (+32 MB and +48 MB are big-endian views of the two, which the
+  driver does not use.)
+* A bridge that maps less than 16 MB + 64 KB of the BAR leaves the
+  registers out of reach: the driver then has no blitter and no 32-bit
+  modes, and says so.
+* One-time set-up, from `S3VModeInit` and `S3VEnableMmio`: CR59/CR5A =
+  bits 31-16 of the BAR ("some DX chipsets don't seem to do it
+  automatically", `s3v_driver.c` 3525-3533); CR31 = `$8C`; CR53 = `$08`;
+  CR58 = `$13` (linear, 4 MB window); CR66 = `$89` (enhanced mode; bit 1
+  resets the engine and is pulsed once); CR63, CR54, CR65, CR43 = 0;
+  CR40 bit 0 clear. Memory port controls at `$8200`-`$820C`: `$010400`,
+  0, `$0808`, `$08080810` (`s3v_driver.c` 2752-2755).
+* **Not done, and a risk on a real card:** nothing here runs the card's
+  BIOS, which is what normally sets the memory clock (SR10/SR11) and the
+  memory type (CR36). The driver leaves both as the chip powers up.
+
+### 9.2 The pixel clock and the pixel formats
+
+* The PLL is the Trio64's (SR12 = R << 5 | N, SR13 = M) with the VCO
+  between **135 and 270 MHz** and R up to 3 (`S3VCommonCalcClock(...,
+  1, 1, 31, 0, 3, 135000, 270000, ...)`, `s3v_driver.c` 3001, 3032). The
+  /DX has a third R bit (`vid_s3_virge.cpp` 738) that is not needed.
+  Below 16.9 MHz (320x200, 320x240) the driver runs the PLL at twice the
+  rate and sets SR15 bit 4, as on the Trio64.
+* Loading it: SR15 with bits 1-0 set, bit 5 pulsed, then SR15 = `$83`
+  (two-cycle memory writes) (`s3v_driver.c` 1924-1928, 2697).
+* CR67 bits 7-4: 0 = 8 bits, 3 = 15, 5 = 16, as on the Trio64, and
+  15/16 bits take the horizontal counters at twice the values
+  (`HorizScaleFactor`, `s3v_driver.c` 2570-2586; `vid_s3_virge.cpp`
+  668-672).
+* CR33 = `$20`, CR34 = `$10`, CR3A = `$95` (no PCI bursts), CR65 bits 5-3
+  the blank delay: 0 at 8 bits, 2 at 16, 4 at 32 (`s3v_driver.c`
+  3190-3215).
+* /DX and /GX only: CR86 = `$80`, and the row length in 8-byte units
+  again in CR91 and CR90 bits 2-0, with CR90 bit 7 set (`s3v_driver.c`
+  3143-3149).
+
+### 9.3 32-bit pixels: the streams processor
+
+* Without it, CR67 = `$D0` is 24-bit packed pixels on the real chip. For
+  4-byte pixels the X.org driver turns the streams processor on (CR67
+  bits 3-2 = 11) and sets its primary stream to X.8.8.8
+  (`s3v_driver.c` 3019-3030, `S3VInitSTREAMS` 3314-3384).
+* The registers, at `$8180`-`$81FC` (`s3v_macros.h` 49-70), as
+  `S3VRestoreSTREAMS` writes them: primary control `$07000000`, blend
+  `$01000000`, secondary control `$03000000`, opaque overlay `$40000000`,
+  primary start `$00010001`, primary size (width - 1) << 16 | height,
+  primary stride = the row length in bytes (12 bits), secondary start
+  `$07FF07FF`, secondary size `$00010001`, secondary stride 1, the rest 0.
+  The FIFO control at `$8200` is `$10000` in this mode.
+* **The display start is the primary stream's own** (`$81C0`, 22 bits, in
+  bytes) while the streams processor is on, not CR69/CR0C/CR0D
+  (`vid_s3_virge.cpp` 688-691, 1551-1553).
+
+### 9.4 The drawing engine
+
+* Only as memory-mapped registers; there are no 8514-style ports. Status
+  at `$8504`: bit 13 set = idle (`regs3v.h` 274-278; `vid_s3_virge.cpp`
+  990-994).
+* A bitmap is a **base address** (`$A4D4` source, `$A4D8` destination;
+  22 bits, multiples of 8) and a **row length** (`$A4E4`: destination <<
+  16 | source; multiples of 8 up to `$FF8`), with 11-bit coordinates from
+  there (`vid_s3_virge.cpp` 1701-1756). The driver puts the base at the
+  rectangle's own first row, so any surface with such a row length can
+  be drawn into.
+* Size at `$A504`: (width - 1) << 16 | height. Source and destination
+  corners at `$A508` and `$A50C`: x << 16 | y.
+* The command at `$A500` starts the operation when its bit 0 (autoexecute)
+  is clear, so it is written last. Bits 31-27: 0 BitBlt, 2 rectangle
+  fill; bit 26 top to bottom, bit 25 left to right (clear: the corner
+  given is the far one); bits 24-17 the ROP (`$CC` source, `$F0`
+  pattern); bit 8 mono pattern; bit 5 draw; bits 4-2 the pixel size: 0 =
+  1 byte, 1 = 2, 2 = 3 (`regs3v.h` 88-160; `vid_s3_virge.cpp` 268-306,
+  2050-2330).
+* A fill is the pattern ROP with the colour at `$A4F4` (pattern
+  foreground) and both mono pattern words `$FFFFFFFF`.
+* **No 4-byte pixels**: 32-bit screens are drawn by the CPU.
+
+## 10. Not used yet
 
 * The engine's lines, pattern fills and colour expansion (text) with data
   from the CPU through `$E2E8`.

@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Laine Jones */
 /*
- * drv_s3trio.c - S3 Trio64 (86C764) PCI card behind an Amiga PCI bridge,
- * found through openpci.library.
+ * drv_s3trio.c - S3 Trio64 (86C764) and S3 ViRGE, ViRGE/DX and /GX
+ * (86C325, 86C375, 86C385) PCI cards behind an Amiga PCI bridge, found
+ * through openpci.library.
  *
  * EMULATION ONLY so far: it has run on WinUAE's Prometheus bridge with its
- * "Trio64 [PCI]" card and on no real card. Built with the other drivers,
- * not in the package.
+ * "Trio64 [PCI]" and "Virge [PCI]" (86C325) cards and on no real card. The
+ * ViRGE/DX and /GX differences are written from the X.org driver alone.
  *
  * Written from docs/s3-trio64-hw.md (section numbers below refer to it).
  *
@@ -23,6 +24,11 @@
  * registers in the old VGA memory window ($A8000), which the bridges do
  * not all pass on, are not: the drawing engine is driven through its
  * 8514-style I/O ports instead (fills and copies; §8). No sprite yet.
+ *
+ * The ViRGE (§9) is the same VGA core with another clock range, 32-bit
+ * pixels only through its "streams" processor, and a drawing engine that
+ * exists only as memory-mapped registers: the 64 MB of its BAR hold the
+ * frame buffer at 0 and the registers at +16 MB, little-endian.
  */
 #include <exec/types.h>
 #include <exec/libraries.h>
@@ -64,6 +70,9 @@ static struct Library *OpenPciBase;
 
 #define PCI_VENDOR_S3      0x5333
 #define PCI_DEVICE_TRIO64  0x8811           /* Trio32/64 (and 64V+ by revision) */
+#define PCI_DEVICE_VIRGE   0x5631           /* ViRGE (86C325)                   */
+#define PCI_DEVICE_VIRGEDX 0x8a01           /* ViRGE/DX, /GX (86C375, 86C385)   */
+#define PCI_BAR0_HIGH      0x12             /* bits 31-16 of the first BAR      */
 #define PCI_COMMAND        0x04
 #define PCI_CMD_IO         0x0001
 #define PCI_CMD_MEM        0x0002
@@ -114,11 +123,67 @@ static struct Library *OpenPciBase;
 #define CMD_YPOS   0x0080
 #define GE_MAX     4095             /* 12-bit coordinates                 */
 
+/* ---- ViRGE memory-mapped registers (§9): 32 bits, little-endian, at
+ * BAR 0 + 16 MB ---------------------------------------------------------- */
+#define V_MMIO_OFFSET  0x01000000UL
+#define V_MMIO_END     0x01010000UL
+#define VS_PRI_CTRL    0x8180       /* primary stream: pixel format        */
+#define VS_CHROMA      0x8184
+#define VS_SEC_CTRL    0x8190
+#define VS_CHROMA_UP   0x8194
+#define VS_SEC_STRETCH 0x8198
+#define VS_BLEND       0x81a0
+#define VS_PRI_FB0     0x81c0       /* primary stream: display start       */
+#define VS_PRI_FB1     0x81c4
+#define VS_PRI_STRIDE  0x81c8
+#define VS_DBL_BUFFER  0x81cc
+#define VS_SEC_FB0     0x81d0
+#define VS_SEC_FB1     0x81d4
+#define VS_SEC_STRIDE  0x81d8
+#define VS_OPAQUE      0x81dc
+#define VS_K1          0x81e0
+#define VS_K2          0x81e4
+#define VS_DDA_VERT    0x81e8
+#define VS_PRI_START   0x81f0
+#define VS_PRI_SIZE    0x81f4
+#define VS_SEC_START   0x81f8
+#define VS_SEC_SIZE    0x81fc
+#define VM_FIFO        0x8200       /* memory port controls                */
+#define VM_MIU         0x8204
+#define VM_STREAMS_TO  0x8208
+#define VM_MISC_TO     0x820c
+#define V_SUBSYS_STAT  0x8504       /* bit 13: the engine is idle          */
+#define VE_SRC_BASE    0xa4d4       /* the 2D engine                       */
+#define VE_DEST_BASE   0xa4d8
+#define VE_STRIDES     0xa4e4       /* destination << 16 | source          */
+#define VE_MONO_PAT0   0xa4e8
+#define VE_MONO_PAT1   0xa4ec
+#define VE_PAT_FG      0xa4f4
+#define VE_CMD         0xa500       /* starts the operation                */
+#define VE_SIZE        0xa504       /* (width - 1) << 16 | height          */
+#define VE_SRC_XY      0xa508       /* x << 16 | y                         */
+#define VE_DEST_XY     0xa50c
+#define VC_DRAW        0x00000020UL
+#define VC_MONO_PAT    0x00000100UL
+#define VC_ROP_SRC     (0xccUL << 17)
+#define VC_ROP_PAT     (0xf0UL << 17)
+#define VC_XPOS        0x02000000UL
+#define VC_YPOS        0x04000000UL
+#define VC_BITBLT      0x00000000UL
+#define VC_RECT        0x10000000UL
+#define VE_MAX_XY      2047          /* 11-bit coordinates                */
+#define VE_MAX_STRIDE  0xff8
+#define VE_MAX_BASE    0x3ffff8UL
+
 #define XTAL_KHZ   14318
 #define VCO_MIN    35000            /* PLL limits (§4)                    */
 #define VCO_MAX    240000
 #define PLL_HALVE  24500            /* below this the PLL runs at twice the
                                        clock and SR15 bit 4 halves it      */
+#define V_VCO_MIN  135000           /* the ViRGE's PLL (§9.2)             */
+#define V_VCO_MAX  270000
+
+enum { CHIP_TRIO64, CHIP_VIRGE, CHIP_VIRGE_DX };
 
 struct S3Priv {
     APTR   dev;               /* openpci's pci_dev                         */
@@ -130,6 +195,11 @@ struct S3Priv {
     ULONG  gePitch;           /* the engine's row length, bytes (0: not set) */
     UBYTE  geBpp;             /* and its bytes per pixel                   */
     UBYTE  geMix;             /* the foreground mix it holds (0: unknown)  */
+    UBYTE  chip;              /* CHIP_*                                    */
+    BOOL   streams;           /* ViRGE: the mode is shown by the streams
+                                 processor (32-bit pixels)                 */
+    volatile UBYTE *mmio;     /* ViRGE: the memory-mapped registers, or NULL
+                                 when the bridge does not reach them       */
     char   name[40];
 };
 static struct S3Priv s3priv;
@@ -163,6 +233,18 @@ static void mseq(struct PrismBoard *b, UBYTE i, UBYTE mask, UBYTE v)
     wseq(b, i, (rseq(b, i) & ~mask) | (v & mask));
 }
 
+/* A ViRGE register: 32 bits, little-endian */
+static inline void mm_w(struct S3Priv *p, UWORD reg, ULONG v)
+{
+    *(volatile ULONG *)(p->mmio + reg) = (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00) | (v >> 24);
+}
+
+static inline ULONG mm_r(struct S3Priv *p, UWORD reg)
+{
+    ULONG v = *(volatile ULONG *)(p->mmio + reg);
+    return (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00) | (v >> 24);
+}
+
 /* The attribute controller shares one port for index and data; reading
  * STATUS1 resets its flip-flop to "index". */
 static void wattr(struct PrismBoard *b, UBYTE i, UBYTE v)
@@ -194,6 +276,8 @@ static void s3_unlock(struct PrismBoard *b)
  * frame buffer on, enhanced register access, the chip's memory and FIFO
  * settings. The frame buffer's position (CR59/CR5A) is the PCI BAR, which
  * openpci.library has set; it is not touched. */
+static void virge_wake(struct PrismBoard *b);
+
 static void s3_wake(struct PrismBoard *b)
 {
     struct S3Priv *p = b->priv;
@@ -201,6 +285,11 @@ static void s3_wake(struct PrismBoard *b)
     s3_unlock(b);
     if (p->awake)
         return;
+    if (p->chip != CHIP_TRIO64) {
+        virge_wake(b);
+        p->awake = TRUE;
+        return;
+    }
     wseq(b, 0x01, 0x21);                /* screen off                       */
     mcrt(b, 0x11, 0x80, 0x00);          /* CR0-CR7 writable                 */
     wcrt(b, 0x31, 0x08);                /* enhanced memory mapping          */
@@ -221,6 +310,47 @@ static void s3_wake(struct PrismBoard *b)
     wseq(b, 0x14, 0x00);
     wseq(b, 0x18, 0x40);                /* 1 DCLK palette write cycle       */
     p->awake = TRUE;
+}
+
+/* The ViRGE's one-time set-up (§9.1), after the X.org driver's. The
+ * frame buffer window follows the PCI BAR by itself on most chips; some
+ * ViRGE/DX do not copy it into CR59/CR5A, so it is written there. */
+static void virge_wake(struct PrismBoard *b)
+{
+    struct S3Priv *p = b->priv;
+    UWORD bar = pci_read_config_word(PCI_BAR0_HIGH, p->dev);
+
+    wseq(b, 0x01, 0x21);                /* screen off                       */
+    mcrt(b, 0x11, 0x80, 0x00);          /* CR0-CR7 writable                 */
+    if (bar) {
+        wcrt(b, 0x59, bar >> 8);
+        wcrt(b, 0x5a, bar & 0xff);
+    }
+    wcrt(b, 0x31, 0x8c);                /* enhanced memory mapping, no 64 KB window */
+    wcrt(b, 0x32, 0x00);
+    wcrt(b, 0x35, 0x00);                /* bank 0                           */
+    wcrt(b, 0x6a, 0x00);
+    wcrt(b, 0x53, 0x08);                /* the memory-mapped registers at +16 MB */
+    wcrt(b, 0x58, 0x13);                /* linear addressing, 4 MB window   */
+    mcrt(b, 0x40, 0x01, 0x00);
+    wcrt(b, 0x63, 0x00);
+    wcrt(b, 0x66, 0x8b);                /* enhanced mode, with the engine in reset ... */
+    wcrt(b, 0x66, 0x89);                /* ... and out of it                */
+    wcrt(b, 0x67, 0x00);                /* streams off                      */
+    wcrt(b, 0x45, 0x00);                /* sprite off                       */
+    wcrt(b, 0x55, 0x00);
+    wcrt(b, 0x56, 0x00);                /* syncs driven                     */
+    wcrt(b, 0x54, 0x00);
+    wcrt(b, 0x65, 0x00);
+    wcrt(b, 0x43, 0x00);
+    wseq(b, 0x0d, 0x00);                /* syncs normal, feature connector off */
+    wseq(b, 0x18, 0x00);
+    if (p->mmio) {
+        mm_w(p, VM_FIFO, 0x00010400);
+        mm_w(p, VM_MIU, 0);
+        mm_w(p, VM_STREAMS_TO, 0x0808);
+        mm_w(p, VM_MISC_TO, 0x08080810);
+    }
 }
 
 /* ---- timings ------------------------------------------------------------ */
@@ -266,7 +396,7 @@ static ULONG max_khz(UBYTE bpp)
 
 /* Closest DCLK = XTAL * (M+2) / ((N+2) << R) with the VCO, XTAL * (M+2) /
  * (N+2), inside its window. Returns SR12 (R << 5 | N) and SR13 (M). */
-static void s3_clock(ULONG khz, UBYTE *sr12, UBYTE *sr13)
+static void s3_clock(ULONG khz, ULONG vcoMin, ULONG vcoMax, UBYTE *sr12, UBYTE *sr13)
 {
     ULONG best = 0xffffffff;
     UWORD n, r;
@@ -274,7 +404,7 @@ static void s3_clock(ULONG khz, UBYTE *sr12, UBYTE *sr13)
     *sr12 = 0x65; *sr13 = 0x60;         /* 25.057 MHz fallback            */
     for (r = 0; r < 4; r++) {
         ULONG vco = khz << r;
-        if (vco < VCO_MIN || vco > VCO_MAX)
+        if (vco < vcoMin || vco > vcoMax)
             continue;
         for (n = 1; n <= 31; n++) {
             ULONG mm = (vco * (n + 2) + XTAL_KHZ / 2) / XTAL_KHZ;   /* M + 2 */
@@ -282,7 +412,7 @@ static void s3_clock(ULONG khz, UBYTE *sr12, UBYTE *sr13)
             if (mm < 3 || mm > 129)
                 continue;
             f = (XTAL_KHZ * mm) / (n + 2);
-            if (f < VCO_MIN || f > VCO_MAX)
+            if (f < vcoMin || f > vcoMax)
                 continue;
             err = f > vco ? f - vco : vco - f;
             /* compare at the VCO, scaled to this R: the same relative error */
@@ -368,6 +498,11 @@ static const struct S3Timing *s3_check(struct PrismBoard *b, struct PrismMode *m
         return NULL;
     if (pitch * m->height > b->vramSize)
         return NULL;
+    /* a ViRGE shows 4-byte pixels through its streams processor: 11-bit
+     * sizes, a 12-bit row length */
+    if (((struct S3Priv *)b->priv)->chip != CHIP_TRIO64 && bpp == 4 &&
+        (t->w > 2047 || t->h > 2047 || pitch > 0xfff))
+        return NULL;
     m->bytesPerRow = pitch;
     m->refresh = t->hz;
     *bppOut = bpp;
@@ -449,7 +584,13 @@ static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmu
 
 static void s3_ApplyStart(struct PrismBoard *b, ULONG off)
 {
+    struct S3Priv *p = b->priv;
     ULONG a = off >> 2;                  /* the CRTC counts in 4-byte units (§3.5) */
+
+    if (p->streams) {                    /* the primary stream has its own (§9.3) */
+        mm_w(p, VS_PRI_FB0, off);
+        return;
+    }
     wcrt(b, 0x69, (a >> 16) & 0x0f);
     wcrt(b, 0x0c, (a >> 8) & 0xff);
     wcrt(b, 0x0d, a & 0xff);
@@ -483,37 +624,106 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
      * and SR15 bit 4 halves it. New values load with SR15 bit 1 set and a
      * pulse on bit 5. */
     khz = t->khz;
-    sr15 = rseq(b, 0x15) & ~0x33;
-    if (khz < PLL_HALVE) {
-        khz *= 2;
-        sr15 |= 0x10;
-    }
-    s3_clock(khz, &sr12, &sr13);
-    wseq(b, 0x12, sr12);
-    wseq(b, 0x13, sr13);
-    wseq(b, 0x15, sr15);
-    wseq(b, 0x15, sr15 | 0x02);
-    wseq(b, 0x15, sr15 | 0x22);
-    wseq(b, 0x15, sr15 | 0x02);
-    mseq(b, 0x18, 0x80, 0x00);                    /* one pixel a clock    */
-
-    /* §3.4: 15- and 16-bit pixels take the horizontal counters at twice
-     * the values */
-    write_crtc(b, t, bpp == 2 ? 2 : 1, m->bytesPerRow >> 3);
-
-    wcrt(b, 0x31, 0x08);                          /* enhanced mapping; old start bits 0 */
-    wcrt(b, 0x33, bpp == 1 ? 0x22 : 0x02);        /* 8-bit: blank the whole border */
-    wcrt(b, 0x34, 0x10);                          /* FIFO fetch position from CR3B */
-    wcrt(b, 0x3a, 0x35);                          /* 256 colours and up, enhanced */
-    /* pixel length (CR50 bits 5-4) and the colour mode (CR67 bits 7-4) */
     switch (m->format) {
     case PF_RGB555LE: cr67 = 0x30; break;
     case PF_RGB565LE: cr67 = 0x50; break;
     case PF_BGRA32:   cr67 = 0xd0; break;
     default:          cr67 = 0x00; break;
     }
-    mcrt(b, 0x50, 0x30, (bpp - 1) << 4);
-    wcrt(b, 0x67, cr67);
+    if (p->chip == CHIP_TRIO64) {
+        sr15 = rseq(b, 0x15) & ~0x33;
+        if (khz < PLL_HALVE) {
+            khz *= 2;
+            sr15 |= 0x10;
+        }
+        s3_clock(khz, VCO_MIN, VCO_MAX, &sr12, &sr13);
+        wseq(b, 0x12, sr12);
+        wseq(b, 0x13, sr13);
+        wseq(b, 0x15, sr15);
+        wseq(b, 0x15, sr15 | 0x02);
+        wseq(b, 0x15, sr15 | 0x22);
+        wseq(b, 0x15, sr15 | 0x02);
+        mseq(b, 0x18, 0x80, 0x00);                /* one pixel a clock    */
+
+        /* §3.4: 15- and 16-bit pixels take the horizontal counters at twice
+         * the values */
+        write_crtc(b, t, bpp == 2 ? 2 : 1, m->bytesPerRow >> 3);
+
+        wcrt(b, 0x31, 0x08);                      /* enhanced mapping; old start bits 0 */
+        wcrt(b, 0x33, bpp == 1 ? 0x22 : 0x02);    /* 8-bit: blank the whole border */
+        wcrt(b, 0x34, 0x10);                      /* FIFO fetch position from CR3B */
+        wcrt(b, 0x3a, 0x35);                      /* 256 colours and up, enhanced */
+        /* pixel length (CR50 bits 5-4) and the colour mode (CR67 bits 7-4) */
+        mcrt(b, 0x50, 0x30, (bpp - 1) << 4);
+        wcrt(b, 0x67, cr67);
+    } else {
+        /* §9.2: the same PLL with a VCO of 135-270 MHz; SR15 bit 7 is the
+         * two-cycle memory write, bits 1-0 stay set */
+        ULONG dbytes8 = m->bytesPerRow >> 3;
+
+        p->streams = FALSE;
+        wcrt(b, 0x67, 0x00);                      /* streams off while the mode changes */
+        sr15 = 0x83;
+        if (khz < V_VCO_MIN / 8) {
+            khz *= 2;
+            sr15 |= 0x10;
+        }
+        s3_clock(khz, V_VCO_MIN, V_VCO_MAX, &sr12, &sr13);
+        wseq(b, 0x12, sr12);
+        wseq(b, 0x13, sr13);
+        wseq(b, 0x18, 0x00);                      /* one pixel a clock    */
+        i = rseq(b, 0x15) & ~0x21;
+        wseq(b, 0x15, i | 0x03);
+        wseq(b, 0x15, i | 0x23);
+        wseq(b, 0x15, i | 0x03);
+        wseq(b, 0x15, sr15);
+
+        /* 15 and 16 bits without the streams processor: the horizontal
+         * counters at twice the values, as on the Trio64 */
+        write_crtc(b, t, bpp == 2 ? 2 : 1, dbytes8);
+
+        wcrt(b, 0x31, 0x8c);
+        wcrt(b, 0x33, 0x20);
+        wcrt(b, 0x34, 0x10);                      /* FIFO fetch position from CR3B */
+        wcrt(b, 0x3a, 0x95);                      /* 256 colours and up, enhanced, no PCI bursts */
+        wcrt(b, 0x65, bpp == 1 ? 0x00 : bpp == 2 ? 0x10 : 0x20);    /* blank delay */
+        if (p->chip == CHIP_VIRGE_DX) {
+            wcrt(b, 0x86, 0x80);                  /* DAC power saving off (bright left edge) */
+            wcrt(b, 0x91, dbytes8 & 0xff);        /* the row length again */
+            wcrt(b, 0x90, 0x80 | ((dbytes8 >> 8) & 0x07));
+        }
+        if (bpp == 4) {
+            /* §9.3: 4-byte pixels are the primary stream, X.8.8.8 */
+            mm_w(p, VM_FIFO, 0x00010000);
+            mm_w(p, VS_PRI_CTRL, 0x07000000);
+            mm_w(p, VS_CHROMA, 0);
+            mm_w(p, VS_SEC_CTRL, 0x03000000);
+            mm_w(p, VS_CHROMA_UP, 0);
+            mm_w(p, VS_SEC_STRETCH, 0);
+            mm_w(p, VS_BLEND, 0x01000000);
+            mm_w(p, VS_PRI_FB0, p->panOffset);
+            mm_w(p, VS_PRI_FB1, 0);
+            mm_w(p, VS_PRI_STRIDE, m->bytesPerRow);
+            mm_w(p, VS_DBL_BUFFER, 0);
+            mm_w(p, VS_SEC_FB0, 0);
+            mm_w(p, VS_SEC_FB1, 0);
+            mm_w(p, VS_SEC_STRIDE, 1);
+            mm_w(p, VS_OPAQUE, 0x40000000);
+            mm_w(p, VS_K1, 0);
+            mm_w(p, VS_K2, 0);
+            mm_w(p, VS_DDA_VERT, 0);
+            mm_w(p, VS_PRI_START, 0x00010001);
+            mm_w(p, VS_PRI_SIZE, ((ULONG)(t->w - 1) << 16) | (t->dbl ? t->h * 2 : t->h));
+            mm_w(p, VS_SEC_START, 0x07ff07ff);
+            mm_w(p, VS_SEC_SIZE, 0x00010001);
+            wcrt(b, 0x67, cr67 | 0x0c);           /* streams on           */
+            p->streams = TRUE;
+        } else {
+            if (p->mmio)
+                mm_w(p, VM_FIFO, 0x00010400);
+            wcrt(b, 0x67, cr67);
+        }
+    }
 
     wgrc(b, 0x00, 0x00);
     wgrc(b, 0x01, 0x00);
@@ -717,6 +927,112 @@ static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface 
 
 static const struct PrismOps s3_ops = { .fill = s3_fill, .copy = s3_copy };
 
+/* ---- the ViRGE's drawing engine (§9.4) ------------------------------------
+ *
+ * Rectangles on a bitmap given by a base address and a row length, both
+ * multiples of 8 bytes, with 11-bit coordinates; 1- and 2-byte pixels
+ * (3 too, not 4: 32-bit screens are drawn on the CPU). The base is put
+ * at the rectangle's own first row, so only the width is limited.
+ */
+static BOOL ve_idle(struct PrismBoard *b)
+{
+    struct S3Priv *p = b->priv;
+    ULONG n;
+    for (n = 0; n < 1000000; n++)
+        if (mm_r(p, V_SUBSYS_STAT) & 0x2000)
+            return TRUE;
+    b->flags |= PBF_ACCEL_BROKEN;
+    return FALSE;
+}
+
+static void virge_WaitBlit(struct PrismBoard *b)
+{
+    struct S3Priv *p = b->priv;
+    if (p->bpp && p->mmio && !(b->flags & PBF_ACCEL_BROKEN))
+        ve_idle(b);
+}
+
+/* Where a rectangle of a surface is for the engine: the base (a multiple
+ * of 8) and the x of its left edge from there. FALSE: not one it can
+ * address. */
+static BOOL ve_origin(const struct PrismSurface *d, UWORD x, UWORD y, UWORD w, UWORD h,
+                      ULONG *base, ULONG *ox)
+{
+    ULONG a;
+
+    if (!(d->flags & PSF_VRAM) || !w || !h || (d->bpp != 1 && d->bpp != 2) ||
+        !d->pitch || (d->pitch & 7) || d->pitch > VE_MAX_STRIDE)
+        return FALSE;
+    a = d->offset + (ULONG)y * d->pitch + (ULONG)x * d->bpp;
+    if ((a & 7) % d->bpp)
+        return FALSE;
+    *base = a & ~7UL;
+    *ox = (a & 7) / d->bpp;
+    return *base <= VE_MAX_BASE && *ox + w <= VE_MAX_XY + 1 && h <= VE_MAX_XY;
+}
+
+static enum PrismResult virge_fill(struct PrismBoard *b, const struct PrismSurface *d,
+                                   UWORD x, UWORD y, UWORD w, UWORD h, ULONG colour)
+{
+    struct S3Priv *p = b->priv;
+    ULONG base, ox;
+
+    if ((b->flags & PBF_ACCEL_BROKEN) || !p->mmio || !ve_origin(d, x, y, w, h, &base, &ox))
+        return PR_DECLINED;
+    if (!ve_idle(b))
+        return PR_DECLINED;              /* nothing written */
+    /* a pixel as the 68k stores it: the byte at the lowest address is the
+     * chip's low byte */
+    if (d->bpp == 2)
+        colour = ((colour >> 8) & 0xff) | ((colour & 0xff) << 8);
+    else
+        colour &= 0xff;
+    mm_w(p, VE_DEST_BASE, base);
+    mm_w(p, VE_STRIDES, (d->pitch << 16) | d->pitch);
+    mm_w(p, VE_MONO_PAT0, 0xffffffff);
+    mm_w(p, VE_MONO_PAT1, 0xffffffff);
+    mm_w(p, VE_PAT_FG, colour);
+    mm_w(p, VE_SIZE, ((ULONG)(w - 1) << 16) | h);
+    mm_w(p, VE_DEST_XY, ox << 16);
+    mm_w(p, VE_CMD, VC_RECT | VC_DRAW | VC_MONO_PAT | VC_ROP_PAT | VC_XPOS | VC_YPOS |
+                    ((ULONG)(d->bpp - 1) << 2));
+    /* an overwrite: PrismD can draw it again on the CPU */
+    return ve_idle(b) ? PR_DONE : PR_FAILED;
+}
+
+static enum PrismResult virge_copy(struct PrismBoard *b, const struct PrismSurface *s,
+                                   const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                   UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    struct S3Priv *p = b->priv;
+    ULONG sbase, sox, dbase, dox;
+    ULONG cmd = VC_BITBLT | VC_DRAW | VC_ROP_SRC | ((ULONG)(d->bpp - 1) << 2);
+    ULONG y = 0;
+
+    if ((b->flags & PBF_ACCEL_BROKEN) || !p->mmio || s->pitch != d->pitch || s->bpp != d->bpp ||
+        !ve_origin(s, sx, sy, w, h, &sbase, &sox) || !ve_origin(d, dx, dy, w, h, &dbase, &dox))
+        return PR_DECLINED;
+    if (!ve_idle(b))
+        return PR_DECLINED;
+    /* the same row length on both sides, so memory order is drawing
+     * order: when the destination comes later, copy from the far end */
+    if (dbase + dox * d->bpp > sbase + sox * s->bpp) {
+        sox += w - 1;  dox += w - 1;
+        y = h - 1;
+    } else
+        cmd |= VC_XPOS | VC_YPOS;
+    mm_w(p, VE_SRC_BASE, sbase);
+    mm_w(p, VE_DEST_BASE, dbase);
+    mm_w(p, VE_STRIDES, (d->pitch << 16) | s->pitch);
+    mm_w(p, VE_SIZE, ((ULONG)(w - 1) << 16) | h);
+    mm_w(p, VE_SRC_XY, (sox << 16) | y);
+    mm_w(p, VE_DEST_XY, (dox << 16) | y);
+    mm_w(p, VE_CMD, cmd);
+    return ve_idle(b) ? PR_DONE : PR_FAILED;
+}
+
+static const struct PrismOps virge_ops = { .fill = virge_fill, .copy = virge_copy };
+
 /* §3.5. May be called before the first mode set: then only remembered. */
 static void s3_SetDisplayStart(struct PrismBoard *b, ULONG off)
 {
@@ -771,6 +1087,10 @@ static void s3_Shutdown(struct PrismBoard *b)
     if (p->bpp) {
         wseq(b, 0x08, 0x06);
         mseq(b, 0x01, 0x20, 0x20);
+        if (p->streams) {
+            wcrt(b, 0x67, 0x00);
+            p->streams = FALSE;
+        }
         p->bpp = 0;
     }
 }
@@ -812,10 +1132,16 @@ static ULONG s3_MemSize(struct PrismBoard *b, ULONG limit)
 
 static BOOL s3_probe(struct PrismBoard *b)
 {
+    static const struct { UWORD device; UBYTE chip, id0, id1; const char *name; } chips[] = {
+        { PCI_DEVICE_TRIO64,  CHIP_TRIO64,   0x88, 0x11, "Trio64"   },
+        { PCI_DEVICE_VIRGE,   CHIP_VIRGE,    0x56, 0x31, "ViRGE"    },
+        { PCI_DEVICE_VIRGEDX, CHIP_VIRGE_DX, 0x8a, 0x01, "ViRGE/DX" },
+    };
     struct S3Priv *p = &s3priv;
     struct TagItem find[] = {
         { PRM_Vendor, PCI_VENDOR_S3 }, { PRM_Device, PCI_DEVICE_TRIO64 }, { TAG_DONE, 0 } };
     ULONG revision = 0, mem = 0, memSize = 0, io = 0, owner = 0;
+    UWORD c;
     struct TagItem attrs[] = {
         { PRM_Revision, (ULONG)&revision }, { PRM_MemoryAddr0, (ULONG)&mem },
         { PRM_MemorySize0, (ULONG)&memSize }, { PRM_LegacyIOSpace, (ULONG)&io },
@@ -827,15 +1153,21 @@ static BOOL s3_probe(struct PrismBoard *b)
         return FALSE;
     if (OpenPciBase->lib_NegSize < OPENPCI_LAST_LVO)     /* before FindBoardA */
         goto fail;
-    /* the first Trio64 nobody has taken (Picasso96's own driver, say) */
-    for (;;) {
-        if (!(dev = FindBoardA(dev, find)))
-            goto fail;
-        owner = 0; mem = 0; io = 0; memSize = 0;
-        GetBoardAttrsA(dev, attrs);
-        if (!owner && mem && io && memSize >= 0x100000)
+    /* the first card of a kind this drives that nobody has taken
+     * (Picasso96's own driver, say) */
+    for (c = 0; c < sizeof(chips) / sizeof(chips[0]); c++) {
+        find[1].ti_Data = chips[c].device;
+        for (dev = NULL; (dev = FindBoardA(dev, find)); ) {
+            owner = 0; mem = 0; io = 0; memSize = 0;
+            GetBoardAttrsA(dev, attrs);
+            if (!owner && mem && io && memSize >= 0x100000)
+                break;
+        }
+        if (dev)
             break;
     }
+    if (!dev)
+        goto fail;
     if (!pci_obtain_card(dev))
         goto fail;
     p->dev = dev;
@@ -854,24 +1186,47 @@ static BOOL s3_probe(struct PrismBoard *b)
     p->bpp       = 0;
     p->panOffset = 0;
     p->gePitch   = 0;
+    p->chip      = chips[c].chip;
+    p->streams   = FALSE;
+    /* a ViRGE's registers are 16 MB into its BAR: only when the bridge
+     * maps that much of it */
+    p->mmio      = p->chip != CHIP_TRIO64 && memSize >= V_MMIO_END ? (volatile UBYTE *)mem + V_MMIO_OFFSET : NULL;
 
-    /* is the chip there behind the ports? (§2.1: CR2D $88, CR2E $11) */
+    /* is the chip there behind the ports? (§2.1, §9: CR2D and CR2E hold
+     * the PCI device number) */
     s3_unlock(b);
-    if (rcrt(b, 0x2d) != 0x88 || rcrt(b, 0x2e) != 0x11) {
-        printf("PrismD: S3 Trio64 at PCI: the chip does not answer at its VGA ports ($%08lx)\n", (unsigned long)io);
+    if (rcrt(b, 0x2d) != chips[c].id0 || rcrt(b, 0x2e) != chips[c].id1) {
+        printf("PrismD: S3 %s at PCI: the chip does not answer at its VGA ports ($%08lx)\n",
+               chips[c].name, (unsigned long)io);
         goto fail;
     }
     s3_wake(b);
     wseq(b, 0x04, 0x0e);
     b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
 
-    sprintf(p->name, "S3 Trio64%s PCI", (revision & 0x40) ? "V+" : "");
-    b->name      = p->name;
     /* pixels in PC byte order (§3.4) */
     b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);
-    b->flags     = PBF_BLIT_32;
-    b->ops       = &s3_ops;
-    b->waitBlit  = s3_WaitBlit;
+    if (p->chip == CHIP_TRIO64) {
+        sprintf(p->name, "S3 Trio64%s PCI", (revision & 0x40) ? "V+" : "");
+        b->flags    = PBF_BLIT_32;
+        b->ops      = &s3_ops;
+        b->waitBlit = s3_WaitBlit;
+    } else {
+        sprintf(p->name, "S3 %s PCI", chips[c].name);
+        b->flags    = 0;
+        if (p->mmio) {
+            b->ops      = &virge_ops;
+            b->waitBlit = virge_WaitBlit;
+        } else {
+            /* no registers: no engine, and no streams processor for
+             * 4-byte pixels */
+            b->formats &= ~PF_BIT(PF_BGRA32);
+            b->flags   |= PBF_ACCEL_BROKEN;
+            printf("PrismD: S3 %s at PCI: the bridge maps %lu MB of the card, the registers at 16 MB are "
+                   "out of reach - no blitter, no 32-bit\n", chips[c].name, (unsigned long)(memSize >> 20));
+        }
+    }
+    b->name      = p->name;
     b->maxWidth  = 1280;
     b->maxHeight = 1024;
 
