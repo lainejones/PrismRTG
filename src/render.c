@@ -29,6 +29,7 @@
 #include <graphics/rastport.h>
 #include <graphics/clip.h>
 #include <graphics/layers.h>
+#include <graphics/regions.h>
 #include <graphics/text.h>
 #include <graphics/scale.h>
 #include <proto/exec.h>
@@ -3443,18 +3444,80 @@ static void bgfill_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     fill(p, bx0, by0, bx1, by1, ((struct ScrollCtx *)ctx)->bgpen, 0xff, FALSE);
 }
 
+/* A simple-refresh layer keeps no pixels for its hidden parts (they have
+ * no ClipRect at all, or one without a bitmap), so what a scroll brings
+ * out from under another window cannot be drawn. As the ROM does, those
+ * places go on the layer's damage list (with LAYERREFRESH) for the program
+ * to redraw: where the hidden parts of the rectangle land, less what is
+ * hidden there too (issue #44: a console that scrolled under a window on
+ * top of it kept holes). The region to add, in the damage list's
+ * coordinates (the layer's), or NULL for none. Layer locked. */
+static struct Region *scroll_damage(struct Layer *L, WORD x0, WORD y0, WORD x1, WORD y1,
+                                    WORD dx, WORD dy)
+{
+    WORD lx = L->bounds.MinX - L->Scroll_X, ly = L->bounds.MinY - L->Scroll_Y;
+    WORD bx = L->bounds.MinX, by = L->bounds.MinY;
+    struct Region *hid, *rg = NULL;
+    struct RegionRectangle *rr;
+    struct ClipRect *cr;
+    struct Rectangle rc;
+    BOOL ok = TRUE;
+
+    if (!(L->Flags & LAYERSIMPLE) || !(hid = NewRegion()))
+        return NULL;
+    /* the rectangle on the screen, less every part that has pixels */
+    x0 += lx; x1 += lx; y0 += ly; y1 += ly;
+    rc.MinX = x0; rc.MinY = y0; rc.MaxX = x1; rc.MaxY = y1;
+    ok = OrRectRegion(hid, &rc);
+    for (cr = L->ClipRect; ok && cr; cr = cr->Next)
+        if (!cr->obscured || cr->BitMap)
+            ok = ClearRectRegion(hid, &cr->bounds);
+    if (ok && hid->RegionRectangle && (rg = NewRegion())) {
+        /* where each hidden piece lands, inside the rectangle */
+        for (rr = hid->RegionRectangle; ok && rr; rr = rr->Next) {
+            WORD sx0 = hid->bounds.MinX + rr->bounds.MinX - dx, sy0 = hid->bounds.MinY + rr->bounds.MinY - dy;
+            WORD sx1 = hid->bounds.MinX + rr->bounds.MaxX - dx, sy1 = hid->bounds.MinY + rr->bounds.MaxY - dy;
+
+            if (sx0 < x0) sx0 = x0;
+            if (sy0 < y0) sy0 = y0;
+            if (sx1 > x1) sx1 = x1;
+            if (sy1 > y1) sy1 = y1;
+            if (sx0 > sx1 || sy0 > sy1)
+                continue;
+            rc.MinX = sx0; rc.MinY = sy0; rc.MaxX = sx1; rc.MaxY = sy1;
+            ok = OrRectRegion(rg, &rc);
+        }
+        /* less what is hidden there */
+        for (rr = hid->RegionRectangle; ok && rr; rr = rr->Next) {
+            rc.MinX = hid->bounds.MinX + rr->bounds.MinX; rc.MinY = hid->bounds.MinY + rr->bounds.MinY;
+            rc.MaxX = hid->bounds.MinX + rr->bounds.MaxX; rc.MaxY = hid->bounds.MinY + rr->bounds.MaxY;
+            ok = ClearRectRegion(rg, &rc);
+        }
+        if (!ok || !rg->RegionRectangle) {
+            DisposeRegion(rg);
+            rg = NULL;
+        } else {
+            /* from the screen's coordinates to the layer's */
+            rg->bounds.MinX -= bx; rg->bounds.MaxX -= bx;
+            rg->bounds.MinY -= by; rg->bounds.MaxY -= by;
+        }
+    }
+    DisposeRegion(hid);
+    return rg;
+}
+
 /* A rectangle split over several ClipRects (a window partly covered):
  * content has to move from one piece into another, and out of or into
  * backing store. The whole rectangle is read through the clipping into a
  * buffer, written back shifted, and the strip that scrolled in cleared.
- * Simple-refresh windows get no damage list for the parts that were
- * hidden, as before. */
+ * What a simple-refresh window had hidden becomes damage (scroll_damage). */
 static BOOL scroll_pieces(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
                           struct ScrollCtx *c)
 {
     WORD w = x1 - x0 + 1, h = y1 - y0 + 1;
     WORD adx = c->dx < 0 ? -c->dx : c->dx, ady = c->dy < 0 ? -c->dy : c->dy;
     struct PBitMap *p = pbm_get(rp->BitMap);
+    struct Region *dmg = NULL;
     struct Surf tmp;
     struct GrabCtx g;
     struct BlitCtx b;
@@ -3470,16 +3533,27 @@ static BOOL scroll_pieces(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y
         tmp.h = h;
         if (!(tmp.pix = AllocVec(tmp.bpr * h, MEMF_ANY | MEMF_CLEAR)))
             return FALSE;
-        g.dst = &tmp; g.x0 = x0; g.y0 = y0;
-        clip_rp(rp, x0, y0, x1, y1, grab_cb, &g);
-        b.src = tmp;
         b.sx = c->dx > 0 ? c->dx : 0;
         b.sy = c->dy > 0 ? c->dy : 0;
         b.dx = x0 + (c->dx < 0 ? adx : 0);
         b.dy = y0 + (c->dy < 0 ? ady : 0);
+        if (rp->Layer && (dmg = scroll_damage(rp->Layer, x0, y0, x1, y1, c->dx, c->dy))) {
+            /* the damage keeps the pixels it has, as with the ROM: the
+             * buffer starts as what is at each pixel's destination */
+            g.dst = &tmp; g.x0 = x0 - c->dx; g.y0 = y0 - c->dy;
+            clip_rp(rp, b.dx, b.dy, b.dx + w - adx - 1, b.dy + h - ady - 1, grab_cb, &g);
+        }
+        g.dst = &tmp; g.x0 = x0; g.y0 = y0;
+        clip_rp(rp, x0, y0, x1, y1, grab_cb, &g);
+        b.src = tmp;
         b.mt = 0xc0; b.mask = 0xff; b.amask = NULL; b.srcbm = NULL;
         clip_rp(rp, b.dx, b.dy, b.dx + w - adx - 1, b.dy + h - ady - 1, blit_cb, &b);
         FreeVec(tmp.pix);
+        if (dmg) {
+            if (rp->Layer->DamageList && OrRegionRegion(dmg, rp->Layer->DamageList))
+                rp->Layer->Flags |= LAYERREFRESH;
+            DisposeRegion(dmg);
+        }
     }
     if (ady > h) ady = h;
     if (adx > w) adx = w;
