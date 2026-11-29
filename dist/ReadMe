@@ -48,6 +48,31 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 1
+  Drawing now matches graphics.library in more of the corners that
+  codewiz's p96cts conformance suite checks:
+  - ScrollRaster in a simple-refresh window that another window partly
+    covers asks the program to redraw what comes out from under it; a
+    console scrolled under a window on top of it used to keep holes.
+  - ClipBlit out of such a window leaves the destination alone where the
+    covered part would land, instead of drawing it black.
+  - ScrollRaster without a layer does nothing when the distance is past
+    the rectangle.
+  - BitMapScale picks the same source pixels as the ROM.
+  - Lines, RectFill and BltPattern in COMPLEMENT mode: a polyline's corner
+    is drawn once, and JAM2 with COMPLEMENT inverts the whole area.
+  - On 16-, 24- and 32-bit screens blits from pens honour the plane mask,
+    and "invert the destination" inverts the colour.
+  The CyberGraphX pixel-array calls (WritePixelArray, ReadPixelArray,
+  ScalePixelArray and their relatives) are much faster on deep screens.
+  UAE RTG and Picasso96 cards: a mouse pointer bigger than the card's
+  sprite is drawn by the software pointer instead of being cut off.
+  On an ECS Amiga the colours a screen is opened with keep their full
+  precision.
+  PrismBench and PrismTest come in the install drawer.
+  Thanks to codewiz for p96cts and the drawing fixes, and to solskogen
+  for the faster pixel arrays, the pointer fix and the make build.
+
 New in 1.4.1
   The MiSTer Minimig-AGA core's RTG is a board of its own (MINIMIG.driver),
   found and picked automatically; set the core's CPU to 68020 or 68030.

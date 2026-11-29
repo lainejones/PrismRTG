@@ -596,9 +596,16 @@ noted in every commit. With thanks to:
   freeze on an icon dropped on the title bar (#22).
 * **solskogen** - the MINIMIG driver for the MiSTer Minimig-AGA core's RTG,
   written and tested on a real MiSTer (#32), the boot failsafe report behind
-  1.4's quick-reboot fix, and the newer-NDK build fix (#26).
+  1.4's quick-reboot fix, the newer-NDK build fix (#26), the faster
+  CyberGraphX pixel-array calls with the `cgxbench` tool (#35), the build
+  with make (#36), and the UAE RTG pointer-size and planar-pen fixes (#40).
 * **codewiz** - found and fixed the low-memory read in the `FreeBitMap()` and `GetBitMapAttr()`
-  patches on a NULL bitmap that MuForce reported (#33, #34).
+  patches on a NULL bitmap that MuForce reported (#33, #34); wrote the
+  [p96cts](https://github.com/codewiz/p96cts) conformance suite and ran it
+  against PrismRTG (#37), with the fixes for COMPLEMENT lines and fills
+  (#38, #39), the plane mask and inverted destination in true colour
+  (#41, #42) and `BitMapScale()`'s sampling (#43); and found the missing
+  `ScrollRaster()` damage in simple-refresh windows (#44).
 * **Individual Computers**, **Alexander Kneer**, **Tobias Abt** and **Thomas
   Richter** - the P96 driver development headers in `src/p96sdk` (CC-BY),
   which the P96 card-driver adapter is built with.
