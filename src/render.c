@@ -3576,6 +3576,14 @@ static LONG do_scroll(struct Regs *r, BOOL bf)
     c.dx = RW(0);
     c.dy = RW(1);
     c.bgpen = bf ? 0 : rp->BgPen;
+    /* Without a layer the ROM leaves the rectangle alone when the distance
+     * is its whole width or height, or more; with one it clears it (KS
+     * 3.2.3 on a native screen, and p96cts ScrollRaster-amounts, #37). */
+    if (!L && x0 <= x1 && y0 <= y1) {
+        LONG adx = c.dx < 0 ? -(LONG)c.dx : c.dx, ady = c.dy < 0 ? -(LONG)c.dy : c.dy;
+        if (adx > x1 - x0 || ady > y1 - y0)
+            return 1;
+    }
     /* (a layer that is one unobscured ClipRect is always one piece) */
     if (L && !L->SuperBitMap && x0 <= x1 && y0 <= y1 && (c.dx || c.dy) &&
         !(L->ClipRect && !L->ClipRect->Next && !L->ClipRect->obscured)) {
