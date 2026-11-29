@@ -44,8 +44,11 @@ source and Jason McMullan's saga-drivers, for the Vampire V4 test
 driver), with [saga-hw-card156.md](saga-hw-card156.md) adding what the
 Apollo team's vampiregfx.card 1.56 binary was seen to do (board IDs, the
 extra modes, the beam counter, its tool types: hardware facts only, no
-code) and [minimig-hw.md](minimig-hw.md) (the Minimig-AGA MiSTer
-core's RTL, its scaler and its MiSTer.card). The drivers were then
+code), [minimig-hw.md](minimig-hw.md) (the Minimig-AGA MiSTer
+core's RTL, its scaler and its MiSTer.card) and
+[s3-trio64-hw.md](s3-trio64-hw.md) (S3 Trio64 on a PCI bridge: WinUAE's
+PCem S3 emulation, mheyer32's p96drivers and the openpci.library
+documentation). The drivers were then
 written from those notes. The README's credits name every source.
 
 ## Checking it

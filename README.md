@@ -638,6 +638,11 @@ brackets; the exact files and revisions are listed in
   Johnson, Jim Drew, Erik Hemming, Nicolas Hamel) for its MiSTer.card
   (LGPL-2.1): the core's RTG registers and pixel formats, for the MINIMIG
   driver ([docs/minimig-hw.md](docs/minimig-hw.md)).
+* **PCem** via WinUAE (GPL-2.0), **mheyer32** -
+  [p96drivers](https://github.com/mheyer32/p96drivers), and **Thomas
+  Richter** - openpci.library and its documentation: the S3 Trio64's
+  registers and how a PCI card is found behind an Amiga PCI bridge, for
+  the S3TRIO driver ([docs/s3-trio64-hw.md](docs/s3-trio64-hw.md)).
 
 Programs talk to PrismRTG through the cybergraphics and Picasso96
 interfaces: their function and tag numbers are reproduced so that existing
