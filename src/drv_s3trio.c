@@ -19,10 +19,10 @@
  *   - pixels in PC byte order: 8-bit, 15/16-bit little-endian, 32-bit
  *     B,G,R,x
  *
- * Only the VGA ports and the frame buffer are used. The chip's enhanced
+ * Only I/O ports and the frame buffer are used. The chip's enhanced
  * registers in the old VGA memory window ($A8000), which the bridges do
- * not all pass on, are not: there is no blitter and no sprite here yet,
- * PrismD draws everything on the CPU.
+ * not all pass on, are not: the drawing engine is driven through its
+ * 8514-style I/O ports instead (fills and copies; §8). No sprite yet.
  */
 #include <exec/types.h>
 #include <exec/libraries.h>
@@ -85,6 +85,35 @@ static struct Library *OpenPciBase;
 #define STATUS1    0x3da
 #define ADVFUNC    0x4ae8           /* enhanced functions on/off (§3.6)   */
 
+/* the drawing engine's ports (§8): 16-bit registers, written a byte at a
+ * time, low byte first, so the bridge's byte order does not matter */
+#define GE_CUR_Y   0x82e8
+#define GE_CUR_X   0x86e8
+#define GE_DEST_Y  0x8ae8
+#define GE_DEST_X  0x8ee8
+#define GE_MAJ_CNT 0x96e8           /* width - 1                          */
+#define GE_STAT    0x9ae8           /* read: +1 bit 1 = busy              */
+#define GE_CMD     0x9ae8           /* write: starts on the high byte     */
+#define GE_FRGD    0xa6e8           /* foreground colour                  */
+#define GE_WRTMASK 0xaae8
+#define GE_FMIX    0xbae8           /* foreground mix                     */
+#define GE_MULTI   0xbee8           /* indexed: bits 15-12 the register   */
+#define GM_MIN_CNT 0x0000           /* height - 1                         */
+#define GM_SCIS_T  0x1000
+#define GM_SCIS_L  0x2000
+#define GM_SCIS_B  0x3000
+#define GM_SCIS_R  0x4000
+#define GM_PIXCNTL 0xa000
+#define GM_MISC2   0xd000
+#define GM_MISC    0xe000
+#define MIX_COLOUR 0x27             /* the foreground colour, as it is    */
+#define MIX_VRAM   0x67             /* display memory, as it is           */
+#define CMD_FILL   0x4011           /* rectangle, draw, write             */
+#define CMD_BLT    0xc011           /* BitBlt, draw, write                */
+#define CMD_XPOS   0x0020
+#define CMD_YPOS   0x0080
+#define GE_MAX     4095             /* 12-bit coordinates                 */
+
 #define XTAL_KHZ   14318
 #define VCO_MIN    35000            /* PLL limits (§4)                    */
 #define VCO_MAX    240000
@@ -98,6 +127,9 @@ struct S3Priv {
     UBYTE  bpp;               /* bytes per pixel of the mode               */
     ULONG  panOffset;         /* display start, bytes                      */
     UBYTE  power;             /* setPower level                            */
+    ULONG  gePitch;           /* the engine's row length, bytes (0: not set) */
+    UBYTE  geBpp;             /* and its bytes per pixel                   */
+    UBYTE  geMix;             /* the foreground mix it holds (0: unknown)  */
     char   name[40];
 };
 static struct S3Priv s3priv;
@@ -503,12 +535,184 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
     attr_on(b);
     outb(b, DAC_MASK, 0xff);
 
+    p->gePitch = 0;                               /* the engine is set up again at its next use */
     s3_ApplyStart(b, p->panOffset);
     p->power = 0;
     wseq(b, 0x0d, rseq(b, 0x0d) & 0x0f);          /* syncs running        */
     wseq(b, 0x01, 0x01);                          /* screen on            */
     return TRUE;
 }
+
+/* ---- the drawing engine (§8) -------------------------------------------
+ *
+ * An 8514-style engine: rectangles in x, y on a bitmap whose width is one
+ * of a few fixed sizes (CR50), pixel size from CR50 too. A PrismSurface is
+ * a VRAM offset and a pitch, so a surface is drawn into when its pitch is
+ * one of those widths and its start falls on a pixel the 12-bit
+ * coordinates reach; everything else is declined and drawn on the CPU.
+ * Every operation returns with the engine idle.
+ */
+static inline void ge_w(struct PrismBoard *b, UWORD port, UWORD v)
+{
+    outb(b, port, v & 0xff);
+    outb(b, port + 1, v >> 8);
+}
+
+/* FALSE: the engine never came back - PrismD stops using it */
+static BOOL ge_idle(struct PrismBoard *b)
+{
+    ULONG n;
+    for (n = 0; n < 2000000; n++)
+        if (!(inb(b, GE_STAT + 1) & 0x02))
+            return TRUE;
+    b->flags |= PBF_ACCEL_BROKEN;
+    return FALSE;
+}
+
+static void s3_WaitBlit(struct PrismBoard *b)
+{
+    if (((struct S3Priv *)b->priv)->bpp)
+        ge_idle(b);
+}
+
+/* a pixel as the 68k stores it, to a colour register: the byte at the
+ * lowest address is the chip's low byte. A 4-byte pixel goes in as two
+ * 16-bit halves, low half first (GM_MISC written before resets which
+ * half is next). */
+static void ge_colour(struct PrismBoard *b, UWORD port, UBYTE bpp, ULONG c)
+{
+    if (bpp == 4) {
+        outb(b, port, c >> 24);          outb(b, port + 1, (c >> 16) & 0xff);
+        outb(b, port, (c >> 8) & 0xff);  outb(b, port + 1, c & 0xff);
+    } else if (bpp == 2) {
+        outb(b, port, (c >> 8) & 0xff);  outb(b, port + 1, c & 0xff);
+    } else {
+        outb(b, port, c & 0xff);         outb(b, port + 1, 0);
+    }
+}
+
+/* Point the engine at bitmaps of this row length and pixel size. FALSE:
+ * not a width it has. */
+static BOOL ge_format(struct PrismBoard *b, ULONG pitch, UBYTE bpp)
+{
+    struct S3Priv *p = b->priv;
+    UBYTE w;
+
+    if (p->gePitch == pitch && p->geBpp == bpp)
+        return TRUE;
+    if ((bpp != 1 && bpp != 2 && bpp != 4) || pitch % bpp)
+        return FALSE;
+    switch (pitch / bpp) {               /* CR50 bits 7, 6 and 0 */
+    case 640:  w = 0x40; break;
+    case 800:  w = 0x80; break;
+    case 1024: w = 0x00; break;
+    case 1152: w = 0x01; break;
+    case 1280: w = 0xc0; break;
+    case 1600: w = 0x81; break;
+    default:   return FALSE;
+    }
+    mcrt(b, 0x50, 0xf1, w | ((bpp - 1) << 4));
+    mcrt(b, 0x31, 0x02, 0x00);           /* not the 2048-wide map */
+    ge_w(b, GE_MULTI, GM_MISC);          /* no colour compare, bases 0, low half next */
+    ge_w(b, GE_MULTI, GM_MISC2);
+    ge_w(b, GE_MULTI, GM_PIXCNTL);       /* always the foreground mix */
+    ge_w(b, GE_MULTI, GM_SCIS_T);
+    ge_w(b, GE_MULTI, GM_SCIS_L);
+    ge_w(b, GE_MULTI, GM_SCIS_B | GE_MAX);
+    ge_w(b, GE_MULTI, GM_SCIS_R | GE_MAX);
+    ge_colour(b, GE_WRTMASK, bpp, 0xffffffff);
+    p->gePitch = pitch;
+    p->geBpp = bpp;
+    p->geMix = 0;
+    return TRUE;
+}
+
+/* Where a rectangle of a surface is for the engine. FALSE: not one it can
+ * address (the surface's rows are not the engine's rows, or the rectangle
+ * is past the coordinates' reach). */
+static BOOL ge_origin(const struct PrismSurface *d, UWORD x, UWORD y, UWORD w, UWORD h,
+                      ULONG *ox, ULONG *oy)
+{
+    ULONG rem;
+
+    if (!(d->flags & PSF_VRAM) || !d->pitch || !d->bpp || !w || !h)
+        return FALSE;
+    rem = d->offset % d->pitch;
+    if (rem % d->bpp)
+        return FALSE;
+    *ox = rem / d->bpp + x;
+    *oy = d->offset / d->pitch + y;
+    /* the rectangle stays inside one row of the engine's bitmap */
+    return *ox + w <= d->pitch / d->bpp && *oy + h <= GE_MAX + 1;
+}
+
+static inline void ge_mix(struct PrismBoard *b, struct S3Priv *p, UBYTE mix)
+{
+    if (p->geMix != mix) {
+        ge_w(b, GE_FMIX, mix);
+        p->geMix = mix;
+    }
+}
+
+static enum PrismResult s3_fill(struct PrismBoard *b, const struct PrismSurface *d,
+                                UWORD x, UWORD y, UWORD w, UWORD h, ULONG colour)
+{
+    struct S3Priv *p = b->priv;
+    ULONG ox, oy;
+
+    if ((b->flags & PBF_ACCEL_BROKEN) || !ge_origin(d, x, y, w, h, &ox, &oy))
+        return PR_DECLINED;
+    if (!ge_idle(b))
+        return PR_DECLINED;              /* nothing written */
+    if (!ge_format(b, d->pitch, d->bpp))
+        return PR_DECLINED;
+    ge_mix(b, p, MIX_COLOUR);
+    if (d->bpp == 4)
+        ge_w(b, GE_MULTI, GM_MISC);
+    ge_colour(b, GE_FRGD, d->bpp, colour);
+    ge_w(b, GE_CUR_X, ox);
+    ge_w(b, GE_CUR_Y, oy);
+    ge_w(b, GE_MAJ_CNT, w - 1);
+    ge_w(b, GE_MULTI, GM_MIN_CNT | (h - 1));
+    ge_w(b, GE_CMD, CMD_FILL | CMD_XPOS | CMD_YPOS);
+    /* an overwrite: PrismD can draw it again on the CPU */
+    return ge_idle(b) ? PR_DONE : PR_FAILED;
+}
+
+static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface *s,
+                                const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    struct S3Priv *p = b->priv;
+    ULONG sox, soy, dox, doy;
+    UWORD cmd = CMD_BLT | CMD_XPOS | CMD_YPOS;
+
+    if ((b->flags & PBF_ACCEL_BROKEN) || s->pitch != d->pitch || s->bpp != d->bpp ||
+        !ge_origin(s, sx, sy, w, h, &sox, &soy) || !ge_origin(d, dx, dy, w, h, &dox, &doy))
+        return PR_DECLINED;
+    if (!ge_idle(b))
+        return PR_DECLINED;
+    if (!ge_format(b, d->pitch, d->bpp))
+        return PR_DECLINED;
+    /* both rectangles are in the engine's one bitmap now: when the
+     * destination comes later in it, copy from the far end */
+    if (doy > soy || (doy == soy && dox > sox)) {
+        cmd = CMD_BLT;
+        sox += w - 1;  dox += w - 1;
+        soy += h - 1;  doy += h - 1;
+    }
+    ge_mix(b, p, MIX_VRAM);
+    ge_w(b, GE_CUR_X, sox);
+    ge_w(b, GE_CUR_Y, soy);
+    ge_w(b, GE_DEST_X, dox);
+    ge_w(b, GE_DEST_Y, doy);
+    ge_w(b, GE_MAJ_CNT, w - 1);
+    ge_w(b, GE_MULTI, GM_MIN_CNT | (h - 1));
+    ge_w(b, GE_CMD, cmd);
+    return ge_idle(b) ? PR_DONE : PR_FAILED;
+}
+
+static const struct PrismOps s3_ops = { .fill = s3_fill, .copy = s3_copy };
 
 /* §3.5. May be called before the first mode set: then only remembered. */
 static void s3_SetDisplayStart(struct PrismBoard *b, ULONG off)
@@ -646,6 +850,7 @@ static BOOL s3_probe(struct PrismBoard *b)
     p->awake     = FALSE;
     p->bpp       = 0;
     p->panOffset = 0;
+    p->gePitch   = 0;
 
     /* is the chip there behind the ports? (§2.1: CR2D $88, CR2E $11) */
     s3_unlock(b);
@@ -661,7 +866,9 @@ static BOOL s3_probe(struct PrismBoard *b)
     b->name      = p->name;
     /* pixels in PC byte order (§3.4) */
     b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);
-    b->flags     = 0;
+    b->flags     = PBF_BLIT_32;
+    b->ops       = &s3_ops;
+    b->waitBlit  = s3_WaitBlit;
     b->maxWidth  = 1280;
     b->maxHeight = 1024;
 

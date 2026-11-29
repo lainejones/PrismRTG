@@ -52,8 +52,8 @@ inside a device's own window, and WinUAE passes PCI memory accesses to a
 card only inside its BAR, which openpci puts at the top of the bridge's
 window. So that window cannot be reached on this box (seen 2026-11-28
 with S3Trio64.card on Prometheus, FireStorm and Mediator 4000). The same
-registers also exist as I/O ports, which is the way a blitter for this
-driver would have to go.
+registers also exist as I/O ports, which is how the driver reaches the
+drawing engine (§8).
 
 ## 2. Registers
 
@@ -211,10 +211,52 @@ no BIOS run. The driver probes too: a value written at 1 MB or 2 MB that
 appears at offset 0, or does not read back, is the end. A Trio64 has at
 most 4 MB.
 
-## 8. Not used yet
+## 8. The drawing engine, through I/O ports
 
-* The drawing engine (ports `$82E8`...`$BEE8` in the I/O space): fills,
-  copies, text expansion.
+The 8514-style registers are 16-bit I/O ports; the emulator takes them a
+byte at a time as well (port and port + 1), and a command starts when the
+high byte of `$9AE8` is written (`vid_s3.cpp` 218-340). The driver writes
+bytes, low byte first, so a bridge's byte order for 16-bit I/O does not
+come into it.
+
+| Port | Register |
+|---|---|
+| `$82E8` / `$86E8` | current Y / X (the source corner of a BitBlt) |
+| `$8AE8` / `$8EE8` | destination Y / X |
+| `$96E8` | width - 1 |
+| `$9AE8` | write: command; read: status, bit 9 (bit 1 of `$9AE9`) = busy |
+| `$A6E8` | foreground colour |
+| `$AAE8` | write mask |
+| `$BAE8` | foreground mix: bits 6-5 the source (1 = foreground colour, 3 = display memory), bits 3-0 the operation (7 = the source as it is) |
+| `$BEE8` | indexed by bits 15-12: 0 height - 1, 1-4 scissors top, left, bottom, right, `$A` pixel control, `$D` and `$E` miscellaneous |
+
+(`vid_s3.cpp` 222-340, 387-460, 536-555, 1538-1553, 1765-1790, 1811-1814,
+2040-2046, 2124-2143.)
+
+* Command `$4xxx` is a rectangle fill, `$Cxxx` a BitBlt; bit 4 draw, bit 0
+  write, bit 5 X counts up, bit 7 Y counts up (`vid_s3.cpp` 2040, 2124,
+  2157). A copy onto a later place in the same bitmap starts from the far
+  corner with both bits clear.
+* **The bitmap's width is fixed by CR50** bits 7, 6 and 0: `$00` 1024,
+  `$01` 1152, `$40` 640, `$80` 800, `$81` 1600, `$C0` 1280 (and 2048 with
+  CR31 bit 1); the pixel size is CR50 bits 5-4 (`vid_s3.cpp` 1078-1089;
+  `chip_s3trio64.cpp` 1492-1535). A pixel's address is y x width + x, so a
+  bitmap is drawn into only when its row length is one of these and its
+  start is a whole number of rows and pixels into VRAM. Coordinates are
+  12 bits (`vid_s3.cpp` 2044-2048).
+* A 32-bit colour goes into its 16-bit register as two writes, low half
+  first; which half is next is bit 4 of register `$E`, cleared by writing
+  that register (and, in the emulator, by every command) (`vid_s3.cpp`
+  335-339, 387-423). With bit 9 of `$E` set the register is 32 bits wide
+  instead, which p96drivers uses through memory-mapped I/O
+  (`chip_s3trio64.cpp` 1538-1540).
+* Register `$D` holds 1 MB base offsets for source and destination
+  (`vid_s3.cpp` 1828-1838); the driver keeps them 0.
+
+## 9. Not used yet
+
+* The engine's lines, pattern fills and colour expansion (text) with data
+  from the CPU through `$E2E8`.
 * The 64x64 sprite (CR45-CR4F; `vid_s3.cpp` 1120-1163): it has two
   colours, PrismD's pointer three.
 * 8-bit pixels two a clock for more than 80 MHz (§4).
