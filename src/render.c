@@ -2851,6 +2851,16 @@ LONG h_BltBitMap(struct Regs *r)
     return 1;
 }
 
+/* The source pixel that destination pixel i shows, scaling by sf:df, as
+ * the ROM and Picasso96 pick it: (i * sf + c) / df, with the phase c at
+ * (sf - 1) / 2 when enlarging and df / 2 when reducing. Truncating
+ * (c = 0) picks other pixels at fractional ratios: at 2:5 it took
+ * columns 0, 2, 5, 7 where the ROM takes 0, 3, 5, 8. */
+static ULONG scale_src(ULONG i, ULONG sf, ULONG df)
+{
+    return (i * sf + (sf < df ? (sf - 1) / 2 : df / 2)) / df;
+}
+
 /* BitMapScale(bitScaleArgs a0): a rectangle of one bitmap into another at
  * a different size (nearest pixel, as the ROM does it). The ROM works on
  * the planes with the blitter, which for a Prism bitmap are the dummy
@@ -2907,7 +2917,7 @@ LONG h_BitMapScale(struct Regs *r)
     /* which source column each destination column shows (col[] is shared:
      * filled under the lock) */
     for (x = 0; x < dw; x++) {
-        ULONG c = (ULONG)x * xs / xd;
+        ULONG c = scale_src(x, xs, xd);
         col[x] = c < (ULONG)sw ? c : sw - 1;
     }
     if (s.p && s.p->inVram && s.p->bd->waitBlit)
@@ -2915,7 +2925,7 @@ LONG h_BitMapScale(struct Regs *r)
     if (d.p && d.p->inVram && d.p->bd->waitBlit)
         d.p->bd->waitBlit(d.p->bd);
     for (y = 0; y < dh; y++) {
-        ULONG sy = (ULONG)y * ys / yd;
+        ULONG sy = scale_src(y, ys, yd);
         if (sy >= (ULONG)sh) sy = sh - 1;
         sy += a->bsa_SrcY;
         if (s.pix && d.pix && s.bpp == d.bpp && s.fmt == d.fmt) {
