@@ -3485,7 +3485,7 @@ LONG h_ClipBlit(struct Regs *r)
 
 /* ---- scrolling ------------------------------------------------------ */
 
-struct ScrollCtx { WORD dx, dy; UBYTE bgpen; };
+struct ScrollCtx { WORD dx, dy; UBYTE bgpen; BOOL fill; };
 
 static void scroll_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                       WORD ox, WORD oy, void *ctx)
@@ -3509,6 +3509,8 @@ static void scroll_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
         }
     }
     /* clear what scrolled in */
+    if (!c->fill)
+        return;
     if (c->dy > 0) fill(p, bx0, by1 - (ady < h ? ady : h) + 1, bx1, by1, c->bgpen, 0xff, FALSE);
     if (c->dy < 0) fill(p, bx0, by0, bx1, by0 + (ady < h ? ady : h) - 1, c->bgpen, 0xff, FALSE);
     if (c->dx > 0) fill(p, bx1 - (adx < w ? adx : w) + 1, by0, bx1, by1, c->bgpen, 0xff, FALSE);
@@ -3632,6 +3634,8 @@ static BOOL scroll_pieces(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y
             DisposeRegion(dmg);
         }
     }
+    if (!c->fill)
+        return TRUE;
     if (ady > h) ady = h;
     if (adx > w) adx = w;
     if (c->dy > 0) clip_rp(rp, x0, y1 - ady + 1, x1, y1, bgfill_cb, c);
@@ -3639,6 +3643,26 @@ static BOOL scroll_pieces(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y
     if (c->dx > 0) clip_rp(rp, x1 - adx + 1, y0, x1, y1, bgfill_cb, c);
     if (c->dx < 0) clip_rp(rp, x0, y0, x0 + adx - 1, y1, bgfill_cb, c);
     return TRUE;
+}
+
+/* ScrollRasterBF() in a layer with a backfill hook of its own (a window
+ * with a pattern or a picture behind it, issue #46): the vacated strips
+ * go through EraseRect(), which hands them to the ROM and so to the hook.
+ * After the scroll, with no lock held: the hook draws through our other
+ * patches. */
+static void erase_vacated(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
+                          WORD dx, WORD dy)
+{
+    LONG adx = dx < 0 ? -(LONG)dx : dx, ady = dy < 0 ? -(LONG)dy : dy;
+
+    if (x0 > x1 || y0 > y1)
+        return;
+    if (adx > x1 - x0 + 1) adx = x1 - x0 + 1;
+    if (ady > y1 - y0 + 1) ady = y1 - y0 + 1;
+    if (dy > 0) EraseRect(rp, x0, y1 - ady + 1, x1, y1);
+    if (dy < 0) EraseRect(rp, x0, y0, x1, y0 + ady - 1);
+    if (dx > 0) EraseRect(rp, x1 - adx + 1, y0, x1, y1);
+    if (dx < 0) EraseRect(rp, x0, y0, x0 + adx - 1, y1);
 }
 
 static LONG do_scroll(struct Regs *r, BOOL bf)
@@ -3653,6 +3677,8 @@ static LONG do_scroll(struct Regs *r, BOOL bf)
     c.dx = RW(0);
     c.dy = RW(1);
     c.bgpen = bf ? 0 : rp->BgPen;
+    /* EraseRect() fills for BF unless it would only clear to pen 0 */
+    c.fill = !(bf && L && L->BackFill != LAYERS_BACKFILL);
     /* Without a layer the ROM leaves the rectangle alone when the distance
      * is its whole width or height, or more; with one it clears it (KS
      * 3.2.3 on a native screen, and p96cts ScrollRaster-amounts, #37). */
@@ -3681,11 +3707,15 @@ static LONG do_scroll(struct Regs *r, BOOL bf)
         /* the layer stays locked: clip_rp locks it again (nests) */
         if (!one && scroll_pieces(rp, x0, y0, x1, y1, &c)) {
             UnlockLayerRom(L);
+            if (!c.fill)
+                erase_vacated(rp, x0, y0, x1, y1, c.dx, c.dy);
             return 1;
         }
         UnlockLayerRom(L);
     }
     clip_rp(rp, x0, y0, x1, y1, scroll_cb, &c);
+    if (!c.fill)
+        erase_vacated(rp, x0, y0, x1, y1, c.dx, c.dy);
     return 1;
 }
 
