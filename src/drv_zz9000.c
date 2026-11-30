@@ -86,7 +86,8 @@ extern struct ExpansionBase *ExpansionBase;
 #define OP_TEMPLATE     5             /* 1-bit template to colour            */
 #define OP_PAN          10
 #define OP_SPRITE_XY    11
-#define OP_SPRITE_CLUT  14            /* cursor image, one byte per pixel    */
+#define OP_SPRITE_COLOR 12            /* one of the cursor's three colours   */
+#define OP_SPRITE_BITMAP 13           /* cursor image, two bitplanes         */
 #define OP_SET_SPLIT    16
 #define OP_SET_PALETTE  17
 #define OP_VIDEO_OVERLAY 19           /* BlitterStudio firmware 2.8+: see zz_OverlaySet */
@@ -430,8 +431,13 @@ static const struct PrismOps zz_ops={.fill=zz_fill,.copy=zz_copy,
     .expand=zz_expand,.line=zz_line,.rop=zz_rop};
 
 /* ---- hardware cursor (Zorro III) ------------------------------------
- * The firmware cursor is 32x48 true-colour pixels; the image Prism hands
- * over is 64x64 with pens 0-3, so its top-left 32x48 is what shows. */
+ * The firmware cursor is 32x48 pixels; the image Prism hands over is 64x64
+ * with pens 0-3, so its top-left 32x48 is what shows. It goes over as the
+ * stock driver sends it: the three colours (OP_SPRITE_COLOR), then two
+ * bitplanes a row, four bytes each (OP_SPRITE_BITMAP). The firmware takes
+ * the colours as it reads the image, so they come first. Its one-byte-a-
+ * pixel OP_SPRITE_CLUT_BITMAP (14) did the same on the card, but Amiberry's
+ * ZZ9000 does not have it and showed no pointer at all (issue #45). */
 static void zz_CursorImage(struct PrismBoard *b, const UBYTE *img, const UBYTE *rgb)
 {
     struct ZZPriv *p = b->priv;
@@ -439,16 +445,30 @@ static void zz_CursorImage(struct PrismBoard *b, const UBYTE *img, const UBYTE *
     UWORD x, y;
 
     Forbid();
-    for (y = 0; y < ZZ_CURSOR_H; y++)
-        for (x = 0; x < ZZ_CURSOR_W; x++)
-            *o++ = img[y * CURSOR_SIZE + x];
-    for (x = 0; x < 9; x++)
-        GD8(p, GD_CLUT1 + 3 + x, rgb[x]);         /* pens 1-3 */
-    GD32(p, GD_OFFSET1, TEMPLATE_OFFSET);         /* this op: from the board base */
-    GD32(p, GD_X0, PAIR(0, ZZ_CURSOR_W));
+    for (x = 0; x < 3; x++) {                     /* pens 1-3: blue, green, red, 0 */
+        GD8(p, GD_RGB0 + 0, rgb[x * 3 + 2]);
+        GD8(p, GD_RGB0 + 1, rgb[x * 3 + 1]);
+        GD8(p, GD_RGB0 + 2, rgb[x * 3 + 0]);
+        GD8(p, GD_RGB0 + 3, 0);
+        GD8(p, GD_U8OFFSET, x + 1);
+        W16(b, REG_DMA_OP, OP_SPRITE_COLOR);
+    }
+    for (y = 0; y < ZZ_CURSOR_H; y++) {
+        const UBYTE *row = img + y * CURSOR_SIZE;
+        UBYTE pl[2 * ZZ_CURSOR_W / 8];
+        for (x = 0; x < sizeof(pl); x++)
+            pl[x] = 0;
+        for (x = 0; x < ZZ_CURSOR_W; x++) {
+            if (row[x] & 1) pl[x >> 3] |= 0x80 >> (x & 7);
+            if (row[x] & 2) pl[ZZ_CURSOR_W / 8 + (x >> 3)] |= 0x80 >> (x & 7);
+        }
+        for (x = 0; x < sizeof(pl); x++)
+            *o++ = pl[x];
+    }
+    GD32(p, GD_OFFSET1, TEMPLATE_OFFSET - VRAM_OFFSET);
+    GD32(p, GD_X0, PAIR(0, ZZ_CURSOR_W));         /* x0 = 0 (no offset), x1 = width  */
     GD32(p, GD_Y0, PAIR(0, ZZ_CURSOR_H));
-    GD8(p, GD_U8OFFSET, 0);                       /* pen 0 = transparent */
-    W16(b, REG_DMA_OP, OP_SPRITE_CLUT);
+    W16(b, REG_DMA_OP, OP_SPRITE_BITMAP);
     Permit();
 }
 
