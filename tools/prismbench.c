@@ -34,6 +34,7 @@ static const char version[] __attribute__((used)) = "$VER: PrismBench " PRISM_RE
 #define TEMPLATE "MODEID/K,DEPTH/K/N,LIST/S"
 
 static struct timerequest tr;
+static const struct TextAttr topaz8 ={ (STRPTR)"topaz.font", 8, FS_NORMAL, FPF_ROMFONT };
 
 typedef void (*testfn)(struct RastPort *rp, LONG i);
 
@@ -329,7 +330,10 @@ int main(void)
     if (OpenDevice(TIMERNAME, UNIT_ECLOCK, (struct IORequest *)&tr, 0)) goto out;
     TimerBase = tr.tr_node.io_Device;
 
+    /* topaz 8 from ROM, not the default font from Font prefs: the text
+     * tests time the same font on every machine */
     s = OpenScreenTags(NULL, SA_DisplayID, id, SA_Depth, depth, SA_Width, 640, SA_Height, 400,
+                       SA_Font, (ULONG)&topaz8,
                        SA_Title, (ULONG)"PrismBench", SA_Pens, (ULONG)"\xff\xff", TAG_DONE);
     if (!s) { printf("PrismBench: can't open mode $%08lx\n", (unsigned long)id); goto out; }
     w = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)s, WA_Left, 0, WA_Top, 12,
@@ -695,7 +699,10 @@ int main(void)
     if (depth == 8) {
         /* line exactness: graphics.library's own lines in a planar bitmap
          * against the same lines drawn into the screen window */
-        struct BitMap *lb = AllocBitMap(160, 100, 8, BMF_CLEAR, NULL);
+        /* 100 rows are compared; the last text line reaches row 89 plus the
+         * font's height, and Text into a RastPort with no layer is not
+         * clipped, so the rows below them leave room for it */
+        struct BitMap *lb = AllocBitMap(160, 100 + w->RPort->TxHeight, 8, BMF_CLEAR, NULL);
         if (lb) {
             struct RastPort lrp;
             LONG k, x, y, bad = 0;
