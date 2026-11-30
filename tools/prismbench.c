@@ -736,10 +736,20 @@ int main(void)
             printf("  line check: %ld wrong of 16000\n", (long)bad);
 
             /* text exactness: JAM1 over a coloured background, JAM2, and
-             * JAM2 + INVERSVID, native (planar) against the screen */
+             * JAM2 + INVERSVID, native (planar) against the screen. In the
+             * ROM's topaz 8, whatever the screen's font: the planar RastPort
+             * has no layer, so nothing clips its text, and a font taller
+             * than 11 pixels ran past the bitmap's last row into the next
+             * plane and the memory after the last one (issue #48). */
             {
                 static const UBYTE modes[3] = { JAM1, JAM2, JAM2 | INVERSVID };
+                static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, 0, FPF_ROMFONT };
+                struct TextFont *wfont = w->RPort->Font, *tf = OpenFont(&topaz8);
                 bad = 0;
+                if (!tf)
+                    printf("  text check: no topaz 8, skipped\n");
+                else {
+                SetFont(w->RPort, tf);
                 SetAPen(&lrp, 3); RectFill(&lrp, 0, 0, 159, 99);
                 SetAPen(w->RPort, 3); RectFill(w->RPort, 300, 200, 459, 299);
                 SetFont(&lrp, w->RPort->Font);
@@ -783,6 +793,9 @@ int main(void)
                             }
                             printf(k ? " S\n" : " N\n");
                         }
+                }
+                SetFont(w->RPort, wfont);
+                CloseFont(tf);
                 }
             }
 
