@@ -3485,7 +3485,8 @@ LONG h_ClipBlit(struct Regs *r)
 
 /* ---- scrolling ------------------------------------------------------ */
 
-struct ScrollCtx { WORD dx, dy; UBYTE bgpen; };
+/* nofill: the strip that scrolls in is left for the layer's backfill hook */
+struct ScrollCtx { WORD dx, dy; UBYTE bgpen; BOOL nofill; };
 
 static void scroll_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                       WORD ox, WORD oy, void *ctx)
@@ -3508,6 +3509,8 @@ static void scroll_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
             blit(&s, sx, sy, &s, tx, ty, w - adx, h - ady, 0xc0, 0xff);
         }
     }
+    if (c->nofill)
+        return;
     /* clear what scrolled in */
     if (c->dy > 0) fill(p, bx0, by1 - (ady < h ? ady : h) + 1, bx1, by1, c->bgpen, 0xff, FALSE);
     if (c->dy < 0) fill(p, bx0, by0, bx1, by0 + (ady < h ? ady : h) - 1, c->bgpen, 0xff, FALSE);
@@ -3632,6 +3635,8 @@ static BOOL scroll_pieces(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y
             DisposeRegion(dmg);
         }
     }
+    if (c->nofill)
+        return TRUE;
     if (ady > h) ady = h;
     if (adx > w) adx = w;
     if (c->dy > 0) clip_rp(rp, x0, y1 - ady + 1, x1, y1, bgfill_cb, c);
@@ -3639,6 +3644,34 @@ static BOOL scroll_pieces(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y
     if (c->dx > 0) clip_rp(rp, x1 - adx + 1, y0, x1, y1, bgfill_cb, c);
     if (c->dx < 0) clip_rp(rp, x0, y0, x0 + adx - 1, y1, bgfill_cb, c);
     return TRUE;
+}
+
+/* ScrollRasterBF in a layer with a backfill hook of its own: the strips
+ * that scrolled in go through EraseRect, which calls the hook (Directory
+ * Opus 5 paints its listers' background with one, issue #46). As the ROM
+ * does it: each strip whole, so the corner of a diagonal scroll twice, and
+ * the rectangle once when nothing of it was left (tools/scrollbf). */
+static __attribute__((noinline)) void scroll_erase(struct RastPort *rp, struct Layer *L, WORD dx, WORD dy,
+                                                   WORD x0, WORD y0, WORD x1, WORD y1)
+{
+    WORD adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+
+    if (x0 < L->Scroll_X) x0 = L->Scroll_X;
+    if (y0 < L->Scroll_Y) y0 = L->Scroll_Y;
+    if (x1 > L->Scroll_X + L->bounds.MaxX - L->bounds.MinX)
+        x1 = L->Scroll_X + L->bounds.MaxX - L->bounds.MinX;
+    if (y1 > L->Scroll_Y + L->bounds.MaxY - L->bounds.MinY)
+        y1 = L->Scroll_Y + L->bounds.MaxY - L->bounds.MinY;
+    if (x0 > x1 || y0 > y1)
+        return;
+    if (adx > x1 - x0 || ady > y1 - y0) {
+        EraseRect(rp, x0, y0, x1, y1);
+        return;
+    }
+    if (dy > 0) EraseRect(rp, x0, y1 - ady + 1, x1, y1);
+    if (dy < 0) EraseRect(rp, x0, y0, x1, y0 + ady - 1);
+    if (dx > 0) EraseRect(rp, x1 - adx + 1, y0, x1, y1);
+    if (dx < 0) EraseRect(rp, x0, y0, x0 + adx - 1, y1);
 }
 
 static LONG do_scroll(struct Regs *r, BOOL bf)
@@ -3653,6 +3686,9 @@ static LONG do_scroll(struct Regs *r, BOOL bf)
     c.dx = RW(0);
     c.dy = RW(1);
     c.bgpen = bf ? 0 : rp->BgPen;
+    /* ScrollRasterBF clears as EraseRect does: pen 0, or the layer's own
+     * backfill hook (none at all with LAYERS_NOBACKFILL) */
+    c.nofill = bf && L && L->BackFill != LAYERS_BACKFILL;
     /* Without a layer the ROM leaves the rectangle alone when the distance
      * is its whole width or height, or more; with one it clears it (KS
      * 3.2.3 on a native screen, and p96cts ScrollRaster-amounts, #37). */
@@ -3681,11 +3717,14 @@ static LONG do_scroll(struct Regs *r, BOOL bf)
         /* the layer stays locked: clip_rp locks it again (nests) */
         if (!one && scroll_pieces(rp, x0, y0, x1, y1, &c)) {
             UnlockLayerRom(L);
-            return 1;
+            goto strips;
         }
         UnlockLayerRom(L);
     }
     clip_rp(rp, x0, y0, x1, y1, scroll_cb, &c);
+strips:
+    if (c.nofill && L->BackFill != LAYERS_NOBACKFILL)
+        scroll_erase(rp, L, c.dx, c.dy, RW(2), RW(3), RW(4), RW(5));
     return 1;
 }
 
