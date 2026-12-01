@@ -1506,6 +1506,18 @@ LONG h_RectFill(struct Regs *r)
     return 1;
 }
 
+/* BltPattern's work on a Prism RastPort */
+static void blt_pattern(struct RastPort *rp, const UBYTE *mask, WORD x0, WORD y0, WORD x1, WORD y1, WORD bpr)
+{
+    if (mask && !rp->AreaPtrn && rp->DrawMode <= JAM2 && x1 >= x0 && y1 >= y0) {
+        UBYTE dm = rp->DrawMode;
+        rp->DrawMode = JAM1;
+        blt_template(rp, mask, 0, bpr, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        rp->DrawMode = dm;
+    } else
+        do_rectfill(rp, x0, y0, x1, y1, mask, (UWORD)bpr);
+}
+
 /* BltPattern(rp a1, mask a0, xmin d0, ymin d1, xmax d2, ymax d3, maskBPR d4) */
 LONG h_BltPattern(struct Regs *r)
 {
@@ -1529,15 +1541,98 @@ LONG h_BltPattern(struct Regs *r)
      * source below. */
     if (r->a[0])
         blit_settle();
-    if (r->a[0] && !rp->AreaPtrn && rp->DrawMode <= JAM2 && RW(2) >= RW(0) && RW(3) >= RW(1)) {
-        UBYTE dm = rp->DrawMode;
-        rp->DrawMode = JAM1;
-        blt_template(rp, (const UBYTE *)r->a[0], 0, (WORD)r->d[4], RW(0), RW(1),
-                     RW(2) - RW(0) + 1, RW(3) - RW(1) + 1);
-        rp->DrawMode = dm;
-        return 1;
+    blt_pattern(rp, (const UBYTE *)r->a[0], RW(0), RW(1), RW(2), RW(3), (WORD)r->d[4]);
+    return 1;
+}
+
+/* AreaEnd(rp a1): the mask made here (area.c) instead of by the ROM with
+ * the Amiga's blitter in the TmpRas, then BltPattern's work and, with
+ * AREAOUTLINE, the outline in the outline pen - the ROM's AreaEnd step for
+ * step. A table area.c does not take goes to the ROM untouched. */
+LONG h_AreaEnd(struct Regs *r)
+{
+    static ULONG keep[4096];            /* masks up to 360 x 360 without an allocation */
+    static UBYTE keepBusy;
+    TRACE("AreaEnd");
+    struct RastPort *rp = (struct RastPort *)r->a[1];
+    struct AreaInfo *ai;
+    const WORD *v;
+    const UBYTE *f;
+    UBYTE *buf = NULL;
+    WORD box[4], n, i, ox, bpr, rows;
+    LONG size;
+
+    /* Read from graphics.library 47 (OS 3.2.3); 45 (3.1.4) to 47 have that
+     * code byte for byte, 39 and 40 (OS 3.0, 3.1) the same steps in slightly
+     * other instructions. Nothing older has been looked at. */
+    if (((struct Library *)GfxBase)->lib_Version < 39)
+        return 0;
+    if (!rp_is_prism(rp) || !(ai = rp->AreaInfo) || !rp->TmpRas || !(n = ai->Count))
+        return 0;
+    /* an open polygon is closed first, as the ROM does */
+    if (ai->FlagPtr[-1] == 0) {
+        if (n <= 1)
+            return 0;
+    } else if (!(n >= 2 && (ai->FlagPtr[-2] & 0x80)) &&
+               (ai->VctrPtr[-2] != ai->FirstX || ai->VctrPtr[-1] != ai->FirstY)) {
+        if (AreaDraw(rp, ai->FirstX, ai->FirstY) != 0)
+            return 0;                   /* table full: the ROM says so */
+        n = ai->Count;
     }
-    do_rectfill(rp, RW(0), RW(1), RW(2), RW(3), (const UBYTE *)r->a[0], (UWORD)r->d[4]);
+    v = ai->VctrTbl;
+    f = (const UBYTE *)ai->FlagTbl;
+    if (!area_check(v, f, n, box))
+        return 0;
+    ox = box[0] & ~15;
+    bpr = ((box[2] - ox + 32) & ~31) >> 3;        /* the ROM's is a multiple of 2, ours of 4 */
+    rows = box[3] - box[1] + 1;
+    size = (LONG)bpr * rows;
+    if (size <= (LONG)sizeof(keep)) {
+        Forbid();
+        if (!keepBusy) {
+            keepBusy = 1;
+            buf = (UBYTE *)keep;
+        }
+        Permit();
+    }
+    if (!buf && !(buf = AllocMem(size, MEMF_PUBLIC)))
+        return 0;
+
+    area_mask(buf, bpr, rows, v, f, n, ox, box[1], rp->DrawMode == JAM1 && rp->AreaPtSz == 2);
+    blt_pattern(rp, buf, ox, box[1], box[2], box[3], bpr);
+    if (buf == (UBYTE *)keep)
+        keepBusy = 0;
+    else
+        FreeMem(buf, size);
+
+    if (rp->Flags & AREAOUTLINE) {
+        UBYTE fg = rp->FgPen, dm = rp->DrawMode;
+        UWORD lp = rp->LinePtrn;
+        UWORD *ap = rp->AreaPtrn;
+        SetABPenDrMd(rp, rp->AOlPen, rp->BgPen, JAM1);
+        rp->AreaPtrn = NULL;
+        rp->LinePtrn = 0xffff;
+        for (i = 0; i < n; i++) {
+            WORD x = v[i * 2], y = v[i * 2 + 1];
+            if (f[i] & 0x80) {
+                if (f[i] & 4) {
+                    WORD cx = (WORD)(x + v[i * 2 + 2]) >> 1, cy = (WORD)(y + v[i * 2 + 3]) >> 1;
+                    DrawEllipse(rp, cx, cy, v[i * 2 + 2] - cx, v[i * 2 + 3] - cy);
+                }
+                i++;
+            } else if (f[i] & 4)
+                Draw(rp, x, y);
+            else
+                Move(rp, x, y);
+        }
+        SetABPenDrMd(rp, fg, rp->BgPen, dm);
+        rp->AreaPtrn = ap;
+        rp->LinePtrn = lp;
+    }
+    ai->Count = 0;
+    ai->VctrPtr = ai->VctrTbl;
+    ai->FlagPtr = ai->FlagTbl;
+    r->d[0] = 0;
     return 1;
 }
 

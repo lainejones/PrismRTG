@@ -131,6 +131,7 @@ _stub_ClipBlit:
         PATCH_RP Text, a1, a0
         PATCH_RP Draw, a1, a0
         PATCH_RP PolyDraw, a1, a0
+        PATCH_RP AreaEnd, a1, a0
 | WritePixel(rp a1, x d0, y d1): the plain case goes to f_WritePixel(rp, x,
 | y) with nothing but its arguments saved. It returns the result (0 or -1),
 | or 2 for "not one of mine": then the full handler takes over.

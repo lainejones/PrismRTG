@@ -2595,7 +2595,7 @@ struct Patch {
 #define TRAMP(n) extern void stub_##n(void); APTR o_##n;
 TRAMP(BltBitMap) TRAMP(BltBitMapRastPort) TRAMP(ClipBlit) TRAMP(BltMaskBitMapRastPort)
 TRAMP(BltTemplate) TRAMP(BltPattern) TRAMP(RectFill) TRAMP(Text) TRAMP(Draw)
-TRAMP(PolyDraw) TRAMP(WritePixel) TRAMP(ReadPixel) TRAMP(SetRast) TRAMP(ScrollRaster)
+TRAMP(PolyDraw) TRAMP(AreaEnd) TRAMP(WritePixel) TRAMP(ReadPixel) TRAMP(SetRast) TRAMP(ScrollRaster)
 TRAMP(ScrollRasterBF) TRAMP(EraseRect) TRAMP(AllocBitMap) TRAMP(FreeBitMap)
 TRAMP(GetBitMapAttr) TRAMP(WriteChunkyPixels) TRAMP(WritePixelArray8)
 TRAMP(ReadPixelArray8) TRAMP(WritePixelLine8) TRAMP(ReadPixelLine8)
@@ -3032,6 +3032,7 @@ static struct Patch patches[] = {
     GFX_T(Text,                  0x03c),
     GFX_T(Draw,                  0x0f6),
     GFX_T(PolyDraw,              0x150),
+    GFX_T(AreaEnd,               0x108),
     GFX_T(WritePixel,            0x144),
     GFX_T(ReadPixel,             0x13e),
     GFX_T(SetRast,               0x0ea),

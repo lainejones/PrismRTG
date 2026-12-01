@@ -86,7 +86,7 @@ endif
 # M1
 PRISMD_SRC = src/prismd.c src/prefs.c src/bitmap.c src/present.c src/render.c src/gels.c \
              src/selftest.c src/pointer.c src/cgx.c src/cgxvideo.c src/p96.c src/stubs.S src/p2c.S \
-             src/boardops.c src/driver_loader.c src/arexx.c
+             src/boardops.c src/driver_loader.c src/arexx.c src/area.c
 $(eval $(call prog,PrismD,$(PRISMD_SRC),$(GC),-lm))
 $(eval $(call prog,PrismScreen,tools/prismscreen.c tools/m8tests.c))
 $(eval $(call prog,PrismMouse,tools/prismmouse.c))
@@ -130,7 +130,7 @@ $(eval $(call prog,PrismShow,tools/prismshow.c))
 TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmreq lastalert \
         wintest prismlog copperlists p96test cgxtest mirrortest trapwatch tmpltest ropcheck \
         vrampeek bigpointer movebench dragcheck dopusscreen busydraw stftest vramcheck \
-        prismstate pencheck icondraw scrolldamage clipdamage scrollbf
+        prismstate pencheck icondraw scrolldamage clipdamage scrollbf areatest
 $(foreach t,$(TOOLS),$(eval $(call prog,$(t),tools/$(t).c)))
 $(eval $(call prog,cgxbench,tools/cgxbench.c,,-lm))
 $(eval $(call prog,muitime,tools/muitime.c,,-lm))

@@ -347,6 +347,11 @@ struct Regs {
 
 #define RW(n) ((WORD)r->d[n])               /* WORD argument in dn       */
 
+/* ---- area.c -------------------------------------------------------- */
+BOOL area_check(const WORD *v, const UBYTE *f, WORD n, WORD *box);
+void area_mask(UBYTE *buf, WORD bpr, WORD rows, const WORD *v, const UBYTE *f, WORD n,
+               WORD ox, WORD oy, BOOL clearOutline);
+
 /* ---- pointer.c ------------------------------------------------------ */
 struct ViewPort;
 void pointer_on(struct ViewPort *vp, struct PrismCard *c);   /* lock held */
