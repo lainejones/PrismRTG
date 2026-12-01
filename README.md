@@ -605,8 +605,12 @@ noted in every commit. With thanks to:
   [p96cts](https://github.com/codewiz/p96cts) conformance suite and ran it
   against PrismRTG (#37), with the fixes for COMPLEMENT lines and fills
   (#38, #39), the plane mask and inverted destination in true colour
-  (#41, #42) and `BitMapScale()`'s sampling (#43); and found the missing
-  `ScrollRaster()` damage in simple-refresh windows (#44).
+  (#41, #42) and `BitMapScale()`'s sampling (#43); found the missing
+  `ScrollRaster()` damage in simple-refresh windows (#44), the backfill hook
+  `ScrollRasterBF()` left out (#46) and the missing pointer on Amiberry's
+  ZZ9000 (#45); fixed PrismBench with a big system font (#48, #50); and
+  measured PrismRTG against P96, which led to the faster layer locks and
+  `AreaEnd()` (#49).
 * **Individual Computers**, **Alexander Kneer**, **Tobias Abt** and **Thomas
   Richter** - the P96 driver development headers in `src/p96sdk` (CC-BY),
   which the P96 card-driver adapter is built with.

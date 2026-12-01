@@ -48,6 +48,23 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 2
+  Filled shapes (AreaEnd: polygons and ellipses) are faster: PrismD makes
+  the shape's mask with the CPU instead of leaving it to the ROM and the
+  chip blitter, with the same result pixel for pixel. Shapes with an edge
+  longer than 1023 pixels still go the old way.
+  Locking a layer is faster, a good deal so with MuForce running:
+  LockLayerRom and UnlockLayerRom no longer read address 4 on every call.
+  ScrollRaster in a window with its own backfill hook lets the hook paint
+  the strip that scrolls in; Directory Opus 5's listers kept an unpainted
+  strip when scrolled.
+  ZZ9000: the pointer image goes to the card the way the stock driver
+  sends it, so the pointer shows on Amiberry's emulated ZZ9000 too.
+  PrismBench draws in topaz 8 whatever the system font is; with a big
+  default font its text check could crash.
+  Thanks to codewiz for the reports behind all of these, and for the
+  PrismBench fix.
+
 New in 1.5 beta 1
   A first driver for PCI cards: the S3 Trio64 and the S3 ViRGE, ViRGE/DX
   and ViRGE/GX behind an Amiga PCI bridge that openpci.library knows
