@@ -1517,7 +1517,6 @@ static APTR o_NextDisplayInfo, o_FindDisplayInfo, o_GetDisplayInfoData,
             o_MrgCop, o_LoadView, o_SetRGB32, o_LoadRGB32, o_SetRGB4,
             o_LoadRGB4, o_OpenScreenTagList, o_OpenScreen, o_CloseScreen, o_ScrollVPort, o_CloseWindow,
             o_DisplayAlert, o_TimedDisplayAlert, o_Alert, o_LockLayerRom, o_UnlockLayerRom;
-extern void P_LockLayerRom(void), P_UnlockLayerRom(void);       /* stubs.S */
 
 #define BASE(b) register APTR _a6 __asm("a6") = (b)
 
@@ -3079,11 +3078,57 @@ static struct Patch patches[] = {
     { (struct Library **)&IntuitionBase, -0x05a, (APTR)P_DisplayAlert, &o_DisplayAlert },
     { (struct Library **)&SysBase, -0x06c, (APTR)P_Alert, &o_Alert },
     { (struct Library **)&IntuitionBase, -0x336, (APTR)P_TimedDisplayAlert, &o_TimedDisplayAlert },
-    /* the layer lock without the ROM's read of address 4 (stubs.S) */
-    { (struct Library **)&GfxBase, -0x1b0, (APTR)P_LockLayerRom,   &o_LockLayerRom },
-    { (struct Library **)&GfxBase, -0x1b6, (APTR)P_UnlockLayerRom, &o_UnlockLayerRom },
+    /* the layer lock without the ROM's read of address 4: the last two,
+     * their code made by lock_stubs() (no function: not patched) */
+    { (struct Library **)&GfxBase, -0x1b0, NULL, &o_LockLayerRom },
+    { (struct Library **)&GfxBase, -0x1b6, NULL, &o_UnlockLayerRom },
 };
 #define NPATCHES (sizeof(patches) / sizeof(patches[0]))
+
+/* LockLayerRom(layer a5) / UnlockLayerRom(layer a5): what the ROM's do,
+ * ObtainSemaphore / ReleaseSemaphore on the layer's lock with a0 and a6
+ * kept, but with ExecBase as a constant in the code. The ROM's read it
+ * from address 4 on every call, and under MuForce or Enforcer each of
+ * those reads is a trap: the pair ran at a quarter of its speed, and
+ * every fill, blit and text call that locks its layer paid for it (#49).
+ * The code sits in memory of its own that is never freed: a task can
+ * wait in ObtainSemaphore for as long as it likes, also after PrismD has
+ * quit, and counting it in and out (inPatch) cost more than the read.
+ * A whole 4K page of it: sharing a page with data that is written all
+ * the time made the pair a third slower on an emulated 68040 with MMU
+ * (Amiberry, 670,000 pairs a second against 1,000,000). */
+#define STUB_PAGE 4096
+static void lock_stubs(void)
+{
+    UBYTE *m = AllocMem(2 * STUB_PAGE, MEMF_PUBLIC | MEMF_FAST);   /* code in chip RAM runs slowly */
+    UWORD *c;
+    ULONG head;
+    int k;
+
+    if (!m && !(m = AllocMem(2 * STUB_PAGE, MEMF_PUBLIC)))
+        return;
+    /* keep the page inside, give back what lies before and after it */
+    c = (UWORD *)(((ULONG)m + STUB_PAGE - 1) & ~(ULONG)(STUB_PAGE - 1));
+    head = (UBYTE *)c - m;
+    if (head)
+        FreeMem(m, head);
+    if (head < STUB_PAGE)
+        FreeMem((UBYTE *)c + STUB_PAGE, STUB_PAGE - head);
+    for (k = 0; k < 2; k++, c += 12) {
+        c[0] = 0x2f08;                          /* move.l  a0,-(sp)         */
+        c[1] = 0x41ed; c[2] = offsetof(struct Layer, Lock); /* lea Lock(a5),a0 */
+        c[3] = 0x2f0e;                          /* move.l  a6,-(sp)         */
+        c[4] = 0x2c7c;                          /* movea.l #SysBase,a6      */
+        c[5] = (ULONG)SysBase >> 16; c[6] = (ULONG)SysBase;
+        c[7] = 0x4eae;                          /* jsr     -564/-570(a6)    */
+        c[8] = k ? (UWORD)-570 : (UWORD)-564;   /* Obtain/ReleaseSemaphore  */
+        c[9] = 0x2c5f;                          /* movea.l (sp)+,a6         */
+        c[10] = 0x205f;                         /* movea.l (sp)+,a0         */
+        c[11] = 0x4e75;                         /* rts                      */
+        patches[NPATCHES - 2 + k].func = (APTR)c;
+    }
+    CacheClearU();
+}
 
 #ifdef PRISM_TRACE
 /* Trace build: every graphics.library call, patched by Prism or not, goes
@@ -3225,8 +3270,10 @@ static void install(void)
 #ifdef PRISM_TRACE
     trace_install();
 #endif
+    lock_stubs();
     for (i = 0; i < NPATCHES; i++)
-        *patches[i].orig = SetFunction(*patches[i].base, patches[i].lvo, patches[i].func);
+        if (patches[i].func)
+            *patches[i].orig = SetFunction(*patches[i].base, patches[i].lvo, patches[i].func);
     Permit();
 }
 
@@ -3241,12 +3288,13 @@ static BOOL uninstall(void)
     ULONG i;
     Forbid();
     for (i = 0; i < NPATCHES; i++)
-        if (vector(*patches[i].base, patches[i].lvo) != patches[i].func) {
+        if (patches[i].func && vector(*patches[i].base, patches[i].lvo) != patches[i].func) {
             Permit();
             return FALSE;            /* someone patched on top of us */
         }
     for (i = 0; i < NPATCHES; i++)
-        SetFunction(*patches[i].base, patches[i].lvo, *patches[i].orig);
+        if (patches[i].func)
+            SetFunction(*patches[i].base, patches[i].lvo, *patches[i].orig);
     Permit();
     while (inPatch)
         Delay(5);
