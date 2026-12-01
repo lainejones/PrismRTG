@@ -19,7 +19,7 @@ the native drivers do not need them.
 
 | Card | Chip | Tested on | Status |
 |---|---|---|---|
-| MNT ZZ9000, Zorro III | firmware 2.8 | A4000, 68060 | Real hardware. Blitter fills, copies, text, lines; hardware pointer. 8/16/32-bit, tested up to 1280x1024 (1920x1080 is offered too, and up to 2560x1440 with the larger sizes switched on). Monitor sleep from firmware 2.7, video overlay from 2.8. |
+| MNT ZZ9000, Zorro III | firmware 2.9.1 | A4000, 68060 | Real hardware. Blitter fills, copies, text, lines; hardware pointer. 8/16/32-bit, tested up to 1280x1024 (1920x1080 is offered too, and up to 2560x1440 with the larger sizes switched on). Monitor sleep from firmware 2.7, video overlay from 2.8. |
 | GBAPII++ (Picasso II remake) | Cirrus GD5434, 2 MB | A2000, 68030 | Real hardware. Blitter fills, copies, text (8/16/32-bit); hardware pointer. 8/16-bit up to 1024x768, 24-bit 640x480, 32-bit 800x600. |
 | Z3660 accelerator (A4000), RTG output | firmware 1.03+, `autoconfig_rtg YES` | A4000, 68060 | Real hardware. 8/15/16-bit in the firmware's fixed modes, 32-bit up to a 108 MHz pixel clock (1280x1024, 1600x900), 320x200/240 doubled; hardware pointer, the monitor switch (`monitor_switch` in z3660cfg.txt, or `ENV:Z3660-MONSWITCH`). Blitter fills, copies, text, lines, planar blits. |
 | Village Tronic Picasso II / II+ | Cirrus GD5426/28 | WinUAE only | Emulation only: never run on a real card. 8/16-bit, 24-bit 640x480. |
@@ -28,6 +28,7 @@ the native drivers do not need them.
 | Piccolo, Zorro II | Cirrus GD5426 | WinUAE only | Emulation only. 8/16-bit, 24-bit 640x480. |
 | GVP Spectrum 28/24, Zorro II | Cirrus GD5428 | WinUAE only | Emulation only. 8/16-bit, 24-bit 640x480. |
 | Village Tronic Picasso IV, Zorro II and III | Cirrus GD5446, 4 MB (2 MB used) | WinUAE only | Emulation only, with WinUAE's model of the card (it needs the card's flash ROM). Native driver from 1.1 beta 8: blitter fills, copies, text (8/16/32-bit); hardware pointer; 8/16-bit up to 1280x720, 24-bit 640x480, 32-bit 800x600. |
+| S3 Trio64 and S3 ViRGE (ViRGE/DX, /GX), PCI, behind an Amiga PCI bridge that openpci.library knows | S3 86C764, 86C325 | WinUAE only | Emulation only, from 1.5 beta 1: run on WinUAE's emulated Prometheus with a Trio64 and a ViRGE, never on a real card, and the ViRGE/DX and /GX not even there. 8/15/16/32-bit up to 1024x768, fills and copies on the card's drawing engine. Set `BOARD=S3TRIO` in `ENVARC:Prism.prefs` to try it, and please report how it goes ([docs/s3-trio64-hw.md](docs/s3-trio64-hw.md)). |
 | MiSTer Minimig-AGA core, RTG frame buffer (Zorro III board, or fixed addresses on older cores) | CPU set to 68020 or 68030 (with the 68EC020 the core has no RTG); releases before November 2026 too (fixed addresses) | none | Real hardware: the fixed addresses on the AP060 fork's 68060 (PrismBench exact at 8/16/24/32-bit); the Zorro III board of newer cores is untested. The installer finds it and Auto selects it (`BOARD=MINIMIG` forces it). 8/15/16/24/32-bit up to 2048x2048 in 8 MB; the output timing comes from MiSTer.ini, so no refresh rates. No blitter or hardware pointer; 15-bit is derived from the scaler source only. |
 | MNT ZZ9000, Zorro II mode | | none | Untested. No blitter or pointer support in this mode. |
 | Apollo Vampire (SAGA), through its P96 driver | `vampiregfx.card` 1.61 | Vampire, reported by a user (#1) | Real hardware, not tested here. 1.1 beta 3 with `BOARD=P96`: every drawing test passes at 8, 16, 24 and 32 bits, `p96test` 0 of 29 failed, screens up to 1280x720 24-bit. One failure, planar blits at 16 bits, is handled from beta 5 (the card's own planar blit is checked first and replaced if wrong). |
@@ -536,7 +537,7 @@ when anything in them changed. The icons are finished `.info` files in `dist/`.
 
 | Tool | What it does |
 |---|---|
-| `PrismD` | The driver. `PrismD [BOARD=ZZ9000|PICASSO2|Z3660|P96|UAEGFX|<name>] [P96CARD=file] [P96MONITOR=icon] [PREFS=file] [LOG]`; Ctrl-C removes its patches when no PrismRTG screen is open and no program holds a PrismRTG bitmap. P96 and UAEGFX contexts remain resident until reboot. |
+| `PrismD` | The driver. `PrismD [BOARD=ZZ9000|PICASSO2|Z3660|P96|UAEGFX|S3TRIO|<name>] [P96CARD=file] [P96MONITOR=icon] [PREFS=file] [LOG]`; Ctrl-C removes its patches when no PrismRTG screen is open and no program holds a PrismRTG bitmap. P96 and UAEGFX contexts remain resident until reboot. |
 | `PrismPrefs` | Settings editor. `FROM= USE SAVE TEST=<slot>` work without the window. |
 | `Prism` (`out/PrismMon`) | `DEVS:Monitors` launcher with the boot failsafe. |
 | `PrismSetup` | Installer helper: `DETECT`, `WBID=<id>` (Workbench mode by ModeID, e.g. `0102` = 800x600 16-bit; `WBMODE=<slot>` still works). |

@@ -4,7 +4,9 @@ Board drivers are separate Amiga executables (#8). PrismD loads one from
 `PROGDIR:Drivers/<name>.driver` first, so a build run from its own drawer
 uses its own modules, then from `LIBS:Prism/<name>.driver`. At boot PrismD
 runs as `C:PrismD`, so the installed modules are used. The supplied names
-are PICASSO2, ZZ9000, P96 and UAEGFX. Automatic selection tries PICASSO2,
+are PICASSO2, ZZ9000, Z3660, P96, UAEGFX, SAGA, MINIMIG and, from
+1.5 beta 1, S3TRIO (the S3 Trio64 and ViRGE on a PCI bridge,
+[s3-trio64-hw.md](s3-trio64-hw.md)). Automatic selection tries PICASSO2,
 then ZZ9000, then every other `.driver` in those two drawers in directory
 order (`driver_scan`). P96 and UAEGFX remain explicit choices: they need
 settings, or claim the emulator's card for good. Each module carries a

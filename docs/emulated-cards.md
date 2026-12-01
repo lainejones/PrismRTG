@@ -41,6 +41,11 @@ did not include.
 
 ## Notes
 
+* **S3 Trio64 and S3 ViRGE** (PCI, on WinUAE's emulated Prometheus
+  bridge with openpci.library) are not in this table: the run is older
+  than their driver. From 1.5 beta 1 the `S3TRIO` driver takes them
+  (`BOARD=S3TRIO`), 8/15/16/32-bit up to 1024x768; see
+  [s3-trio64-hw.md](s3-trio64-hw.md). No speed figures yet.
 * **Graffity** (Ateo Concepts, autoconfig 2092/33+34, Cirrus GD5428):
   not detected in the first run; added to the Cirrus driver's board
   table the next morning from WinUAE's description (plain ports, the
