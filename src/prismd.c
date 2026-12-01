@@ -1516,7 +1516,8 @@ static APTR o_NextDisplayInfo, o_FindDisplayInfo, o_GetDisplayInfoData,
             o_ModeNotAvailable, o_OpenMonitor, o_CloseMonitor, o_MakeVPort,
             o_MrgCop, o_LoadView, o_SetRGB32, o_LoadRGB32, o_SetRGB4,
             o_LoadRGB4, o_OpenScreenTagList, o_OpenScreen, o_CloseScreen, o_ScrollVPort, o_CloseWindow,
-            o_DisplayAlert, o_TimedDisplayAlert, o_Alert;
+            o_DisplayAlert, o_TimedDisplayAlert, o_Alert, o_LockLayerRom, o_UnlockLayerRom;
+extern void P_LockLayerRom(void), P_UnlockLayerRom(void);       /* stubs.S */
 
 #define BASE(b) register APTR _a6 __asm("a6") = (b)
 
@@ -3078,6 +3079,9 @@ static struct Patch patches[] = {
     { (struct Library **)&IntuitionBase, -0x05a, (APTR)P_DisplayAlert, &o_DisplayAlert },
     { (struct Library **)&SysBase, -0x06c, (APTR)P_Alert, &o_Alert },
     { (struct Library **)&IntuitionBase, -0x336, (APTR)P_TimedDisplayAlert, &o_TimedDisplayAlert },
+    /* the layer lock without the ROM's read of address 4 (stubs.S) */
+    { (struct Library **)&GfxBase, -0x1b0, (APTR)P_LockLayerRom,   &o_LockLayerRom },
+    { (struct Library **)&GfxBase, -0x1b6, (APTR)P_UnlockLayerRom, &o_UnlockLayerRom },
 };
 #define NPATCHES (sizeof(patches) / sizeof(patches[0]))
 

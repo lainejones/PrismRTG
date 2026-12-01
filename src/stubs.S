@@ -239,3 +239,35 @@ _call_regs:
         move.l  d0,(a1)
         movem.l (sp)+,d2-d7/a2-a6
         rts
+
+| LockLayerRom(layer a5) / UnlockLayerRom(layer a5): what the ROM's do,
+| ObtainSemaphore / ReleaseSemaphore on the layer's lock with every
+| register kept, but with ExecBase from our own variable. The ROM's read
+| it from address 4 on every call, and under MuForce or Enforcer each of
+| those reads is a trap: the pair ran at a quarter of its speed, and
+| every fill, blit and text call that locks its layer paid for it (#49).
+        .globl _P_LockLayerRom
+_P_LockLayerRom:
+        addq.l  #1,_inPatch
+        move.l  a0,-(sp)
+        lea     72(a5),a0               | Layer.Lock
+        move.l  a6,-(sp)
+        move.l  _SysBase,a6
+        jsr     -564(a6)                | ObtainSemaphore
+        move.l  (sp)+,a6
+        move.l  (sp)+,a0
+        subq.l  #1,_inPatch
+        rts
+
+        .globl _P_UnlockLayerRom
+_P_UnlockLayerRom:
+        addq.l  #1,_inPatch
+        move.l  a0,-(sp)
+        lea     72(a5),a0
+        move.l  a6,-(sp)
+        move.l  _SysBase,a6
+        jsr     -570(a6)                | ReleaseSemaphore
+        move.l  (sp)+,a6
+        move.l  (sp)+,a0
+        subq.l  #1,_inPatch
+        rts
