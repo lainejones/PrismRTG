@@ -3067,36 +3067,66 @@ struct BlitCtx {
     const UBYTE *amask;          /* BltMaskBitMapRastPort mask plane      */
 };
 
-/* The set stretches of n mask bits from bit x0 of mrow, as start/length
- * pairs (from 0) in runs; returns how many. Whole bytes of 0 or 1 bits are
- * taken in one step: icon masks are mostly that. */
+/* A mask plane is in chip RAM, where every byte read is a bus cycle, and
+ * looking at it bit by bit there took most of a masked blit's time (64x32
+ * from a friend bitmap: 1,670 a second against 37,600 unmasked on a 68060
+ * with a ZZ9000, issue #49). So a row's bytes are read once, as longs,
+ * into fast RAM and looked at there.
+ *
+ * mask_load: the bytes holding n mask bits from bit x0 of mrow into buf;
+ * returns how many longs. Whole longs, then the last bytes one by one
+ * with zeros after them: never a byte past the row. */
+static ULONG maskRowA[MAXW / 32 + 2], maskRowB[MAXW / 32 + 2];
+static ULONG *maskCur = maskRowA, *maskAlt = maskRowB;   /* the row last scanned, and a spare */
+static WORD mask_load(const UBYTE *mrow, WORD x0, WORD n, ULONG *buf)
+{
+    const UBYTE *s = mrow + (x0 >> 3);
+    WORD nb = ((x0 & 7) + n + 7) >> 3;
+    ULONG *d = buf;
+    for (; nb >= 4; nb -= 4, s += 4)
+        *d++ = *(const ULONG *)s;
+    if (nb) {
+        ULONG v = 0;
+        WORD sh = 24;
+        for (; nb; nb--, sh -= 8)
+            v |= (ULONG)*s++ << sh;
+        *d++ = v;
+    }
+    return d - buf;
+}
+
+/* The set stretches of the n mask bits loaded from bit x0, as start/length
+ * pairs (from 0) in runs; returns how many. Found a long at a time: the
+ * next bit that differs from the one before. */
+static WORD mask_scan(const ULONG *buf, WORD x0, WORD n, WORD *runs)
+{
+    WORD o = x0 & 7, end = o + n, pos = o, nr = 0, start = 0;
+    ULONG in = 0;                        /* all ones inside a run */
+    while (pos < end) {
+        WORD i = pos >> 5, t;
+        ULONG v = (buf[i] ^ in) & (0xffffffffUL >> (pos & 31));
+        if (!v) {
+            pos = (i + 1) << 5;
+            continue;
+        }
+        t = (i << 5) + __builtin_clzl(v);
+        if (t >= end)
+            break;
+        if (in) {
+            runs[nr * 2] = start; runs[nr * 2 + 1] = t - o - start; nr++;
+        } else
+            start = t - o;
+        in = ~in;
+        pos = t;
+    }
+    if (in) { runs[nr * 2] = start; runs[nr * 2 + 1] = n - start; nr++; }
+    return nr;
+}
+
 static WORD mask_runs(const UBYTE *mrow, WORD x0, WORD n, WORD *runs)
 {
-    WORD i = 0, nr = 0, start = -1;
-    while (i < n) {
-        WORD b = x0 + i;
-        if (!(b & 7) && i + 8 <= n) {
-            UBYTE m = mrow[b >> 3];
-            if (m == 0xff) {
-                if (start < 0) start = i;
-                i += 8;
-                continue;
-            }
-            if (!m) {
-                if (start >= 0) { runs[nr * 2] = start; runs[nr * 2 + 1] = i - start; nr++; start = -1; }
-                i += 8;
-                continue;
-            }
-        }
-        if (mrow[b >> 3] & (0x80 >> (b & 7))) {
-            if (start < 0) start = i;
-        } else if (start >= 0) {
-            runs[nr * 2] = start; runs[nr * 2 + 1] = i - start; nr++; start = -1;
-        }
-        i++;
-    }
-    if (start >= 0) { runs[nr * 2] = start; runs[nr * 2 + 1] = n - start; nr++; }
-    return nr;
+    mask_load(mrow, x0, n, maskCur);
+    return mask_scan(maskCur, x0, n, runs);
 }
 
 static WORD maskRuns[MAXW + 2], maskRuns2[MAXW + 2];
@@ -3149,21 +3179,37 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
         if (d.h - by0 < y1) y1 = d.h - by0;
         if (hi <= lo)
             return;
+        WORD *cur = maskRuns, *nxt = maskRuns2, nnxt = -1;   /* nnxt: the next row's runs are in nxt */
         for (y = y0; y < y1; ) {
             WORD nr, first, span, band = 1;
-            nr = mask_runs(b->amask + (ULONG)(sy + y) * mbpr, sx + lo, hi - lo, maskRuns);
+            if (nnxt >= 0) {
+                WORD *t = cur; cur = nxt; nxt = t;
+                nr = nnxt;
+                nnxt = -1;
+            } else
+                nr = mask_runs(b->amask + (ULONG)(sy + y) * mbpr, sx + lo, hi - lo, cur);
             if (!nr) {
                 y++;
                 continue;
             }
             if (hw) {
-                while (y + band < y1 &&
-                       mask_runs(b->amask + (ULONG)(sy + y + band) * mbpr, sx + lo, hi - lo,
-                                 maskRuns2) == nr &&
-                       !memcmp(maskRuns, maskRuns2, (ULONG)nr * 4))
+                /* rows with the same mask bytes as this one join its band
+                 * without being scanned (most of an icon); the row that
+                 * ends the band is scanned once, as the next band's first */
+                while (y + band < y1) {
+                    WORD nl = mask_load(b->amask + (ULONG)(sy + y + band) * mbpr, sx + lo, hi - lo,
+                                        maskAlt), q;
+                    for (q = 0; q < nl && maskCur[q] == maskAlt[q]; q++)
+                        ;
+                    if (q < nl) {
+                        ULONG *t = maskCur; maskCur = maskAlt; maskAlt = t;
+                        nnxt = mask_scan(maskCur, sx + lo, hi - lo, nxt);
+                        break;
+                    }
                     band++;
+                }
                 for (k = 0; k < nr; k++) {
-                    WORD at = lo + maskRuns[k * 2], n = maskRuns[k * 2 + 1], r;
+                    WORD at = lo + cur[k * 2], n = cur[k * 2 + 1], r;
                     if ((ULONG)n * band * d.bpp >= MASK_HW_BYTES &&
                         pbm_copy(b->src.p, p, sx + at, sy + y, bx0 + at, by0 + y, n, band) == PR_DONE)
                         continue;
@@ -3175,28 +3221,28 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
                 y += band;
                 continue;
             }
-            first = lo + maskRuns[0];
-            span = lo + maskRuns[nr * 2 - 2] + maskRuns[nr * 2 - 1] - first;
+            first = lo + cur[0];
+            span = lo + cur[nr * 2 - 2] + cur[nr * 2 - 1] - first;
             if (d.bpp == 1) {
                 UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + bx0;
                 surf_read(&b->src, sx + first, sy + y, span, rowA);
                 for (k = 0; k < nr; k++) {
-                    WORD at = lo + maskRuns[k * 2];
-                    CopyMem(rowA + (at - first), drow + at, maskRuns[k * 2 + 1]);
+                    WORD at = lo + cur[k * 2];
+                    CopyMem(rowA + (at - first), drow + at, cur[k * 2 + 1]);
                 }
             } else if (d.bpp == 2) {
                 UWORD *drow = (UWORD *)(d.pix + (ULONG)(by0 + y) * d.bpr) + bx0;
                 surf_read16(&b->src, sx + first, sy + y, span, wA, d.penTab, d.fmt);
                 for (k = 0; k < nr; k++) {
-                    WORD at = lo + maskRuns[k * 2];
-                    CopyMem(wA + (at - first), drow + at, (ULONG)maskRuns[k * 2 + 1] * 2);
+                    WORD at = lo + cur[k * 2];
+                    CopyMem(wA + (at - first), drow + at, (ULONG)cur[k * 2 + 1] * 2);
                 }
             } else {
                 UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp;
                 surf_rgb(&b->src, sx + first, sy + y, span, rgbRow,
                          b->src.rgbTab ? b->src.rgbTab : d.rgbTab);
                 for (k = 0; k < nr; k++) {
-                    WORD at = lo + maskRuns[k * 2], n = maskRuns[k * 2 + 1];
+                    WORD at = lo + cur[k * 2], n = cur[k * 2 + 1];
                     const ULONG *c = rgbRow + (at - first);
                     UBYTE *dp = drow + (ULONG)at * d.bpp;
                     while (n--) {
