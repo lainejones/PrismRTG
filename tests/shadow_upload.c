@@ -43,6 +43,7 @@ struct GfxBase *GfxBase=NULL; /* not common: keeps libnix from auto-opening it *
 static struct PBitMap bitmap;
 static UBYTE pixels[512], device[512];
 static ULONG writes, released;
+static ULONG last_off,last_count;
 static LONG change=-1;
 static BOOL fail_write;
 
@@ -64,6 +65,7 @@ static BOOL write_device(struct PrismBoard *b, const struct PrismSurface *s,
     assert((ULONG)data<(ULONG)pixels ||
            (ULONG)data>=(ULONG)pixels+sizeof(pixels));
     writes++;
+    last_off=off; last_count=count;
     if (fail_write) count=count ? 1 : 0;
     memcpy(device+off,data,count);
     if (change>=0) { pixels[change]++; change=-1; }
@@ -183,6 +185,19 @@ static void test_rows(void)
     assert(pbm_upload_rows(&bitmap,2,5) && pbm_upload_rows(&bitmap,0,0));
     equal_history();
 }
+static void test_partial_invalid_upload(void)
+{
+    assert(pbm_upload(&bitmap));
+    bitmap.uploadValid=FALSE;
+    pixels[256+7]=0x77;
+    writes=0;
+    assert(pbm_upload_rows(&bitmap,1,1));
+    assert(!bitmap.uploadValid && writes==1 &&
+           last_off==256 && last_count==256);
+    assert(device[256+7]==0x77 && bitmap.uploaded[256+7]==0x77);
+    assert(pbm_upload(&bitmap));
+    equal_history();
+}
 /* A fill or a copy on the card is repeated in the shadow and the history,
  * with no readback: the shadow, the history and VRAM agree afterwards */
 static void test_mirror(void)
@@ -248,6 +263,7 @@ int main(void)
     test_eviction();
     assert(pbm_to_vram(&bitmap));
     test_rows();
+    test_partial_invalid_upload();
     test_mirror();
     test_reserve();
     test_low_memory();

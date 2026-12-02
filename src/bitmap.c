@@ -559,9 +559,10 @@ static BOOL upload(struct PBitMap *p, LONG y0, LONG h)
         return TRUE;
     }
     if (!p->uploadValid) {
-        CopyMem(p->pix,p->uploaded,s.allocation);
-        if (!pbm_write(p,&s,0,p->uploaded,s.allocation)) return FALSE;
-        p->uploadValid = TRUE;
+        ULONG first=(ULONG)y0*p->bpr, count=(y1-y0)*p->bpr;
+        CopyMem(p->pix+first,p->uploaded+first,count);
+        if (!pbm_write(p,&s,first,p->uploaded+first,count)) return FALSE;
+        if (!y0 && y1 == p->h) p->uploadValid = TRUE;
         return TRUE;
     }
     for (y=y0; y<y1; y++) {

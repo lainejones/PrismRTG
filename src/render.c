@@ -729,11 +729,22 @@ static void blit(struct Surf *s, WORD sx, WORD sy, struct Surf *d, WORD dx, WORD
         ULONG bytes = (ULONG)w * d->bpp;
         for (y = y0; y != y1; y += step) {
             UBYTE *dp = d->pix + (ULONG)(dy + y) * d->bpr + (ULONG)dx * d->bpp;
-            CopyMem(s->pix + (ULONG)(sy + y) * s->bpr + (ULONG)sx * s->bpp, rgbRow, bytes);
-            if (!((ULONG)dp & 3) && !(bytes & 3))
-                combine32(rgbRow, (ULONG *)dp, (ULONG *)dp, (WORD)(bytes >> 2), mt);
-            else
-                combine2((UBYTE *)rgbRow, dp, dp, (WORD)bytes, mt);
+            const UBYTE *sp = s->pix + (ULONG)(sy + y) * s->bpr +
+                              (ULONG)sx * s->bpp;
+            if (!same) {
+                if (!((ULONG)sp & 3) && !((ULONG)dp & 3) && !(bytes & 3))
+                    combine32((const ULONG *)sp, (ULONG *)dp, (ULONG *)dp,
+                              (WORD)(bytes >> 2), mt);
+                else
+                    combine2(sp, dp, dp, (WORD)bytes, mt);
+            } else {
+                CopyMem((APTR)sp, rgbRow, bytes);
+                if (!((ULONG)dp & 3) && !(bytes & 3))
+                    combine32((const ULONG *)rgbRow, (ULONG *)dp, (ULONG *)dp,
+                              (WORD)(bytes >> 2), mt);
+                else
+                    combine2((const UBYTE *)rgbRow, dp, dp, (WORD)bytes, mt);
+            }
         }
         return;
     }
@@ -979,12 +990,16 @@ static void __attribute__((noinline)) fill_rgb(struct PBitMap *p, WORD x0, WORD 
         }
         /* These fills overwrite their pixels, so a stopped partial blit
          * can finish on the CPU. The same applies to the solid row below. */
-        /* a blitter that takes 4-byte pixels (ZZ9000) */
-        if (b == 4 && p->inVram && BOARD_CAN(p->bd, fill) && (p->bd->flags & PBF_BLIT_32) &&
-            w * (y1 - y0 + 1) >= 12) {
-            if (pbm_fill(p, 4, x0, y0, w, y1 - y0 + 1,
-                           ((ULONG)px[0] << 24) | ((ULONG)px[1] << 16) | ((ULONG)px[2] << 8) |
-                           px[3]) == PR_DONE) return;
+        if (((b == 3) && (p->bd->flags & PBF_BLIT_24)) ||
+            ((b == 4) && (p->bd->flags & PBF_BLIT_32))) {
+            if (p->inVram && BOARD_CAN(p->bd, fill) &&
+                w * (y1 - y0 + 1) >= 12 &&
+                pbm_fill(p, b, x0, y0, w, y1 - y0 + 1,
+                         b == 3 ?
+                         ((ULONG)px[0] << 16) | ((ULONG)px[1] << 8) | px[2] :
+                         ((ULONG)px[0] << 24) | ((ULONG)px[1] << 16) |
+                         ((ULONG)px[2] << 8) | px[3]) == PR_DONE)
+                return;
         }
         /* a grey (all bytes equal) fills as bytes on the blitter */
         if (px[0] == px[1] && px[1] == px[2] && (b == 3 || px[2] == px[3]) &&
