@@ -7,10 +7,13 @@
 #include <exec/types.h>
 #include <stdio.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <proto/exec.h>
 #include <proto/dos.h>
 #include <string.h>
 #include <stdlib.h>
 #include "prefs.h"
+#include "prism.h"
 
 /* New sizes go at the END: a slot's position is its ModeID. */
 const UWORD prefs_sizes[PREFS_NFIXED][2] = {
@@ -174,6 +177,59 @@ static void parse_mode(struct PrismPrefs *p, char *v)
         }
 }
 
+const char *prefs_boot_flag(const struct PrismPrefs *p)
+{
+    return !p->bootFlag[0] ? PRISM_BOOTFLAG : same(p->bootFlag, "OFF") ? NULL : p->bootFlag;
+}
+
+/* No "Please insert volume" requester for the boot flag: a BOOTFLAG= on a
+ * volume that is not there means no flag, not a boot that waits (#51). */
+static APTR no_requesters(void)
+{
+    struct Process *const me = (struct Process *)FindTask(NULL);
+    const APTR old = me->pr_WindowPtr;
+
+    me->pr_WindowPtr = (APTR)-1;
+    return old;
+}
+
+static void requesters(const APTR old)
+{
+    ((struct Process *)FindTask(NULL))->pr_WindowPtr = old;
+}
+
+BOOL boot_flag_exists(const char *const name)
+{
+    if (!name)
+        return FALSE;
+    const APTR old = no_requesters();
+    const BPTR lock = Lock((STRPTR)name, ACCESS_READ);
+    if (lock)
+        UnLock(lock);
+    requesters(old);
+    return lock != 0;
+}
+
+void boot_flag_create(const char *const name)
+{
+    if (!name)
+        return;
+    const APTR old = no_requesters();
+    const BPTR f = Open((STRPTR)name, MODE_NEWFILE);
+    if (f)
+        Close(f);
+    requesters(old);
+}
+
+void boot_flag_delete(const char *const name)
+{
+    if (!name)
+        return;
+    const APTR old = no_requesters();
+    DeleteFile((STRPTR)name);
+    requesters(old);
+}
+
 /* Read with dos.library, not stdio: libnix keeps what fopen allocated
  * after fclose, 54 KB of a daemon that never quits (PrismD, 2026-10-07). */
 BOOL prefs_load(struct PrismPrefs *p, const char *path)
@@ -257,6 +313,12 @@ BOOL prefs_load(struct PrismPrefs *p, const char *path)
         } else if (same(line, "MIRROR")) {
             if (strlen(v) <= PREFS_MIRROR)
                 strcpy(p->mirror, v);
+        } else if (same(line, "BOOTFLAG")) {
+            /* OFF, NO or empty, in any case: disabled */
+            if (!*v || same(v, "OFF") || same(v, "NO"))
+                strcpy(p->bootFlag, "OFF");
+            else if (strlen(v) < sizeof(p->bootFlag))
+                strcpy(p->bootFlag, v);
         }
     }
     Close(f);
@@ -295,6 +357,8 @@ BOOL prefs_save(const struct PrismPrefs *p, const char *path)
                                p->updates == UPD_BOTH ? "BOTH" : "OFF");
     if (p->mirror[0])
         fprintf(f, "MIRROR=%s\n", p->mirror);
+    if (p->bootFlag[0])
+        fprintf(f, "BOOTFLAG=%s\n", p->bootFlag);
     for (i = 0; i < p->nprog; i++)
         fprintf(f, "%s=%s\n", p->prog[i].keep ? "KEEPPROG" : "PROMOTEPROG", p->prog[i].name);
     /* the custom sizes before the MODE lines that name them */

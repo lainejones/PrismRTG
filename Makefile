@@ -78,7 +78,7 @@ $(O)/$(1): $(2) Makefile | $(DEP)
 endef
 
 # M0 tools
-$(eval $(call prog,PrismProbe,tools/prismprobe.c))
+$(eval $(call prog,PrismProbe,tools/prismprobe.c src/prefs.c))
 ifneq ($(wildcard tools/prismtest.c),)
 $(eval $(call prog,PrismTest,tools/prismtest.c src/boardops.c src/driver_loader.c))
 endif
@@ -120,7 +120,7 @@ update-skipped:
 endif
 
 # M6
-$(eval $(call prog,PrismMon,tools/prismmon.c))
+$(eval $(call prog,PrismMon,tools/prismmon.c src/prefs.c))
 $(eval $(call prog,PrismSetup,tools/prismsetup.c src/prefs.c src/catalog.c))
 $(eval $(call prog,PrismImport,tools/prismimport.c src/prefs.c))
 $(eval $(call prog,PrismShow,tools/prismshow.c))

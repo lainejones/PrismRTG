@@ -30,8 +30,9 @@
 #define PRISM_RELDATE     "01.12.26"      /* the $VER date, dd.mm.yy */
 
 /* Boot failsafe: DEVS:Monitors/Prism creates this before starting PrismD
- * and PrismD deletes it after a minute, or when it gives up. Found at boot,
- * it means the last start hung: Prism is skipped once. */
+ * and PrismD deletes it after PRISM_SETTLE_SECS, or when it gives up.
+ * Found at boot, it means the last start hung: Prism is skipped once.
+ * BOOTFLAG= in Prism.prefs overrides the path, or disables it with OFF. */
 #define PRISM_BOOTFLAG    "ENVARC:Prism.booting"
 /* PrismD up this long: the boot flag goes. A beta (PRISM_RELEASE "1.4b1")
  * waits 20 s, past IPrefs switching to the saved mode, where new display

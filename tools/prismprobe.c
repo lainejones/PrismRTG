@@ -29,6 +29,7 @@
 #include <string.h>
 #include <exec/semaphores.h>
 #include "../src/prism.h"
+#include "../src/prefs.h"
 #include "../src/minimig_mmu.h"
 
 static const char version[] __attribute__((used)) = "$VER: PrismProbe " PRISM_RELEASE " (" PRISM_RELDATE ")";
@@ -377,11 +378,15 @@ static void report(FILE *f)
         if (nb > 1) fprintf(f, "board 2: %s @ $%08lx\n", name2[0] ? name2 : "?", (unsigned long)a1);
     }
     {
-        BPTR flag = Lock((STRPTR)PRISM_BOOTFLAG, ACCESS_READ);
-        if (flag) {
-            UnLock(flag);
+        static struct PrismPrefs prefs;
+
+        prefs_load(&prefs, PREFS_ENV);
+        const char *const name = prefs_boot_flag(&prefs);
+        if (!name)
+            fprintf(f, "boot flag file disabled (BOOTFLAG=OFF)\n");
+        else if (boot_flag_exists(name)) {
             fprintf(f, "%s is there: a start that never got going; the next boot skips PrismRTG once\n",
-                    PRISM_BOOTFLAG);
+                    name);
         }
     }
     file_into(f, "ENV:Prism.prefs");

@@ -39,7 +39,9 @@ the text self-test against a known answer (`src/selftest.c`: a board whose
 blitter gets text wrong draws text on the CPU from then on), builds the
 monitors and the libraries, installs the patches, and enters its loop.
 A boot that never reaches that point leaves the flag behind, and the next
-boot skips PrismRTG once.
+boot skips PrismRTG once. `BOOTFLAG=` in `Prism.prefs` moves the flag file
+or, set to `OFF`, disables it; the launcher, PrismD and PrismProbe get it
+from `prefs_boot_flag()`.
 
 ## 3. The files
 

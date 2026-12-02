@@ -9,6 +9,11 @@
  * Prism (a way out if a board or mode misbehaves). PrismD's output goes to
  * T:PrismD.log (with its log too when ENV:Prism.prefs has LOG=ON): when it
  * doesn't start, PrismPrefs and PrismProbe's report say why from there.
+ *
+ * BOOTFLAG= in ENV:Prism.prefs moves the boot flag file, or set to OFF
+ * disables it; the mouse button still works. On an FFS boot volume,
+ * writing the flag right before a possible hang leaves the volume to be
+ * validated on the next boot.
  */
 #include <exec/types.h>
 #include <exec/semaphores.h>
@@ -17,6 +22,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include "prism.h"
+#include "prefs.h"
 
 static const char version[] __attribute__((used)) = "$VER: Prism " PRISM_RELEASE " (" PRISM_RELDATE ")";
 
@@ -44,6 +50,7 @@ static BOOL prism_up(void)
 
 int main(void)
 {
+    static struct PrismPrefs prefs;
     BPTR in, out, lock;
     int i;
 
@@ -59,9 +66,10 @@ int main(void)
      * in a release, after 20 s in a beta: PRISM_SETTLE_SECS), don't start
      * it this time. Workbench then falls back to a
      * native mode and the rest of the boot - network included - goes on. */
-    if ((lock = Lock(PRISM_BOOTFLAG, ACCESS_READ))) {
-        UnLock(lock);
-        DeleteFile(PRISM_BOOTFLAG);
+    prefs_load(&prefs, PREFS_ENV);
+    const char *const flag = prefs_boot_flag(&prefs);
+    if (boot_flag_exists(flag)) {
+        boot_flag_delete(flag);
         note("Prism: the last start didn't finish - skipped this once\n");
         return 5;
     }
@@ -78,8 +86,7 @@ int main(void)
         Close(in);
         return 20;
     }
-    if ((lock = Open(PRISM_BOOTFLAG, MODE_NEWFILE)))
-        Close(lock);
+    boot_flag_create(flag);
     if (SystemTags(PRISMD, SYS_Input, in, SYS_Output, out, SYS_Asynch, TRUE,
                    NP_StackSize, 16384, NP_Name, (ULONG)"PrismD", TAG_END) == -1) {
         Close(in);
