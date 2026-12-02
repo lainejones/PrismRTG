@@ -3134,6 +3134,8 @@ static WORD maskRuns[MAXW + 2], maskRuns2[MAXW + 2];
  * the board's blitter (a 64-pixel 8-bit row alone was slower on the
  * Picasso II, 2026-10-20) */
 #define MASK_HW_BYTES 256
+/* and below this many pixels a band of planes is quicker converted here */
+#define MASK_HW_PLANAR 256
 
 /* The masked part of blit_cb, out of line: inlined it made blit_cb's
  * frame 64 bytes bigger on every blit's path, past the stack budget
@@ -3173,6 +3175,10 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
          * copy, rows with the same runs as one rectangle */
         BOOL hw = b->src.pix && b->src.p && b->src.p != p && b->src.bpp == d.bpp &&
                   b->src.fmt == d.fmt && HW_OK(b->src.p);
+        /* planes, and a board that draws them itself (blit() asks it the
+         * same way): the big bands go to its planar blit - the conversion
+         * to pens on the CPU is most of a masked blit from planes */
+        BOOL hwp = !b->src.pix && p && (d.bpp != 2 || d.penTab);
         if (hi > w) hi = w;
         if (d.w - bx0 < hi) hi = d.w - bx0;
         if (b->src.h - sy < y1) y1 = b->src.h - sy;
@@ -3192,7 +3198,7 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
                 y++;
                 continue;
             }
-            if (hw) {
+            if (hw || hwp) {
                 /* rows with the same mask bytes as this one join its band
                  * without being scanned (most of an icon); the row that
                  * ends the band is scanned once, as the next band's first */
@@ -3208,6 +3214,26 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
                     }
                     band++;
                 }
+            }
+            if (hwp) {
+                struct PrismPlanar source = { b->src.bm, b->src.rgbTab ? b->src.rgbTab : d.rgbTab,
+                                              d.penTab };
+                for (k = 0; k < nr; k++)
+                    if ((ULONG)cur[k * 2 + 1] * band < MASK_HW_PLANAR)
+                        break;
+                for (k = k < nr ? -1 : 0; k >= 0 && k < nr; k++)
+                    if (pbm_hw_planar(&source, p, sx + lo + cur[k * 2], sy + y, bx0 + lo + cur[k * 2],
+                                      by0 + y, cur[k * 2 + 1], band, 0xc0,
+                                      d.bpp <= 1 ? b->mask & planes : b->mask) != PR_DONE) {
+                        hwp = FALSE;         /* not this board: the CPU from here on */
+                        break;
+                    }
+                if (k == nr) {
+                    y += band;
+                    continue;
+                }
+            }
+            if (hw) {
                 for (k = 0; k < nr; k++) {
                     WORD at = lo + cur[k * 2], n = cur[k * 2 + 1], r;
                     if ((ULONG)n * band * d.bpp >= MASK_HW_BYTES &&
@@ -3221,37 +3247,38 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
                 y += band;
                 continue;
             }
-            first = lo + cur[0];
-            span = lo + cur[nr * 2 - 2] + cur[nr * 2 - 1] - first;
-            if (d.bpp == 1) {
-                UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + bx0;
-                surf_read(&b->src, sx + first, sy + y, span, rowA);
-                for (k = 0; k < nr; k++) {
-                    WORD at = lo + cur[k * 2];
-                    CopyMem(rowA + (at - first), drow + at, cur[k * 2 + 1]);
-                }
-            } else if (d.bpp == 2) {
-                UWORD *drow = (UWORD *)(d.pix + (ULONG)(by0 + y) * d.bpr) + bx0;
-                surf_read16(&b->src, sx + first, sy + y, span, wA, d.penTab, d.fmt);
-                for (k = 0; k < nr; k++) {
-                    WORD at = lo + cur[k * 2];
-                    CopyMem(wA + (at - first), drow + at, (ULONG)cur[k * 2 + 1] * 2);
-                }
-            } else {
-                UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp;
-                surf_rgb(&b->src, sx + first, sy + y, span, rgbRow,
-                         b->src.rgbTab ? b->src.rgbTab : d.rgbTab);
-                for (k = 0; k < nr; k++) {
-                    WORD at = lo + cur[k * 2], n = cur[k * 2 + 1];
-                    const ULONG *c = rgbRow + (at - first);
-                    UBYTE *dp = drow + (ULONG)at * d.bpp;
-                    while (n--) {
-                        pf_put(d.fmt, *c++, dp);
-                        dp += d.bpp;
+            for (; band > 0; band--, y++) {
+                first = lo + cur[0];
+                span = lo + cur[nr * 2 - 2] + cur[nr * 2 - 1] - first;
+                if (d.bpp == 1) {
+                    UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + bx0;
+                    surf_read(&b->src, sx + first, sy + y, span, rowA);
+                    for (k = 0; k < nr; k++) {
+                        WORD at = lo + cur[k * 2];
+                        CopyMem(rowA + (at - first), drow + at, cur[k * 2 + 1]);
+                    }
+                } else if (d.bpp == 2) {
+                    UWORD *drow = (UWORD *)(d.pix + (ULONG)(by0 + y) * d.bpr) + bx0;
+                    surf_read16(&b->src, sx + first, sy + y, span, wA, d.penTab, d.fmt);
+                    for (k = 0; k < nr; k++) {
+                        WORD at = lo + cur[k * 2];
+                        CopyMem(wA + (at - first), drow + at, (ULONG)cur[k * 2 + 1] * 2);
+                    }
+                } else {
+                    UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp;
+                    surf_rgb(&b->src, sx + first, sy + y, span, rgbRow,
+                             b->src.rgbTab ? b->src.rgbTab : d.rgbTab);
+                    for (k = 0; k < nr; k++) {
+                        WORD at = lo + cur[k * 2], n = cur[k * 2 + 1];
+                        const ULONG *c = rgbRow + (at - first);
+                        UBYTE *dp = drow + (ULONG)at * d.bpp;
+                        while (n--) {
+                            pf_put(d.fmt, *c++, dp);
+                            dp += d.bpp;
+                        }
                     }
                 }
             }
-            y++;
         }
         return;
     }
