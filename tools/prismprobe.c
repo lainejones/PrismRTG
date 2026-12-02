@@ -379,14 +379,12 @@ static void report(FILE *f)
     }
     {
         static struct PrismPrefs prefs;
-        const char *name;
-        BPTR flag;
 
         prefs_load(&prefs, PREFS_ENV);
-        if (!(name = prefs_boot_flag(&prefs)))
+        const char *const name = prefs_boot_flag(&prefs);
+        if (!name)
             fprintf(f, "boot flag file disabled (BOOTFLAG=OFF)\n");
-        else if ((flag = Lock((STRPTR)name, ACCESS_READ))) {
-            UnLock(flag);
+        else if (boot_flag_exists(name)) {
             fprintf(f, "%s is there: a start that never got going; the next boot skips PrismRTG once\n",
                     name);
         }

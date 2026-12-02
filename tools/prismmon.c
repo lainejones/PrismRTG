@@ -52,7 +52,6 @@ int main(void)
 {
     static struct PrismPrefs prefs;
     BPTR in, out, lock;
-    const char *flag;
     int i;
 
     /* CIA-A PRA bit 6 is low while the left mouse button is held */
@@ -68,10 +67,9 @@ int main(void)
      * it this time. Workbench then falls back to a
      * native mode and the rest of the boot - network included - goes on. */
     prefs_load(&prefs, PREFS_ENV);
-    flag = prefs_boot_flag(&prefs);
-    if (flag && (lock = Lock((STRPTR)flag, ACCESS_READ))) {
-        UnLock(lock);
-        DeleteFile((STRPTR)flag);
+    const char *const flag = prefs_boot_flag(&prefs);
+    if (boot_flag_exists(flag)) {
+        boot_flag_delete(flag);
         note("Prism: the last start didn't finish - skipped this once\n");
         return 5;
     }
@@ -88,8 +86,7 @@ int main(void)
         Close(in);
         return 20;
     }
-    if (flag && (lock = Open((STRPTR)flag, MODE_NEWFILE)))
-        Close(lock);
+    boot_flag_create(flag);
     if (SystemTags(PRISMD, SYS_Input, in, SYS_Output, out, SYS_Asynch, TRUE,
                    NP_StackSize, 16384, NP_Name, (ULONG)"PrismD", TAG_END) == -1) {
         Close(in);

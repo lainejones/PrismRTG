@@ -4023,7 +4023,7 @@ int main(void)
     LONG args[5] = { 0 };
     static const char *const pbName[PB_COUNT] = { NULL, "PICASSO2", "ZZ9000", "P96", "UAEGFX", NULL };
     struct RDArgs *rda;
-    const char *want, *bootFlag;
+    const char *want;
     BOOL found = FALSE;
     ULONG i;
     UBYTE k;
@@ -4040,7 +4040,7 @@ int main(void)
      * Loaded before the first failure path, which deletes the boot flag
      * (BOOTFLAG=, prismmon.c) */
     prefs_load(&prefs, args[1] ? (const char *)args[1] : PREFS_ENV);
-    bootFlag = prefs_boot_flag(&prefs);
+    const char *const bootFlag = prefs_boot_flag(&prefs);
     /* Kickstart 3.0's graphics drives the display differently (its MrgCop
      * and LoadView call into the monitor), and PrismRTG crashes it there. */
     GfxBase = (struct GfxBase *)OpenLibrary("graphics.library", 40);
@@ -4284,8 +4284,7 @@ int main(void)
                        (now.ds_Tick - ds0.ds_Tick) / TICKS_PER_SECOND;
                 if (secs >= PRISM_SETTLE_SECS || secs < 0) {   /* < 0: the clock was set back */
                     settled = TRUE;
-                    if (bootFlag)
-                        DeleteFile((STRPTR)bootFlag);
+                    boot_flag_delete(bootFlag);
                 }
             }
             /* the log switched on while running (prismlog ON or SYNC, ARexx
@@ -4393,8 +4392,7 @@ out:
      * not the hang the boot flag is for (prismmon.c). Left there, the next
      * boot skipped PrismRTG even after the cause was fixed (1.3 beta 6).
      * Not when another PrismD runs: its start may still be under way. */
-    if (bootFlag)
-        DeleteFile((STRPTR)bootFlag);
+    boot_flag_delete(bootFlag);
 out_other:
     for (k = 0; k < ncards; k++)
         present_stop(&cards[k]);

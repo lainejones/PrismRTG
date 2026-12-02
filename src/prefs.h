@@ -145,6 +145,11 @@ BOOL prefs_prog_set(struct PrismPrefs *p, const char *name, BOOL keep);
 void prefs_prog_remove(struct PrismPrefs *p, int i);
 /* the boot flag file: BOOTFLAG=, else PRISM_BOOTFLAG; NULL if disabled */
 const char *prefs_boot_flag(const struct PrismPrefs *p);
+/* the boot flag file's operations, without requesters; a NULL name does
+ * nothing (exists: FALSE) */
+BOOL boot_flag_exists(const char *name);
+void boot_flag_create(const char *name);
+void boot_flag_delete(const char *name);
 /* FALSE if the file is missing (p then holds the defaults) */
 BOOL prefs_load(struct PrismPrefs *p, const char *path);
 BOOL prefs_save(const struct PrismPrefs *p, const char *path);

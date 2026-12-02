@@ -7,6 +7,8 @@
 #include <exec/types.h>
 #include <stdio.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <proto/exec.h>
 #include <proto/dos.h>
 #include <string.h>
 #include <stdlib.h>
@@ -178,6 +180,54 @@ static void parse_mode(struct PrismPrefs *p, char *v)
 const char *prefs_boot_flag(const struct PrismPrefs *p)
 {
     return !p->bootFlag[0] ? PRISM_BOOTFLAG : same(p->bootFlag, "OFF") ? NULL : p->bootFlag;
+}
+
+/* No "Please insert volume" requester for the boot flag: a BOOTFLAG= on a
+ * volume that is not there means no flag, not a boot that waits (#51). */
+static APTR no_requesters(void)
+{
+    struct Process *const me = (struct Process *)FindTask(NULL);
+    const APTR old = me->pr_WindowPtr;
+
+    me->pr_WindowPtr = (APTR)-1;
+    return old;
+}
+
+static void requesters(const APTR old)
+{
+    ((struct Process *)FindTask(NULL))->pr_WindowPtr = old;
+}
+
+BOOL boot_flag_exists(const char *const name)
+{
+    if (!name)
+        return FALSE;
+    const APTR old = no_requesters();
+    const BPTR lock = Lock((STRPTR)name, ACCESS_READ);
+    if (lock)
+        UnLock(lock);
+    requesters(old);
+    return lock != 0;
+}
+
+void boot_flag_create(const char *const name)
+{
+    if (!name)
+        return;
+    const APTR old = no_requesters();
+    const BPTR f = Open((STRPTR)name, MODE_NEWFILE);
+    if (f)
+        Close(f);
+    requesters(old);
+}
+
+void boot_flag_delete(const char *const name)
+{
+    if (!name)
+        return;
+    const APTR old = no_requesters();
+    DeleteFile((STRPTR)name);
+    requesters(old);
 }
 
 /* Read with dos.library, not stdio: libnix keeps what fopen allocated
