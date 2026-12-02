@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "prefs.h"
+#include "prism.h"
 
 /* New sizes go at the END: a slot's position is its ModeID. */
 const UWORD prefs_sizes[PREFS_NFIXED][2] = {
@@ -174,6 +175,11 @@ static void parse_mode(struct PrismPrefs *p, char *v)
         }
 }
 
+const char *prefs_boot_flag(const struct PrismPrefs *p)
+{
+    return !p->bootFlag[0] ? PRISM_BOOTFLAG : same(p->bootFlag, "OFF") ? NULL : p->bootFlag;
+}
+
 /* Read with dos.library, not stdio: libnix keeps what fopen allocated
  * after fclose, 54 KB of a daemon that never quits (PrismD, 2026-10-07). */
 BOOL prefs_load(struct PrismPrefs *p, const char *path)
@@ -257,6 +263,12 @@ BOOL prefs_load(struct PrismPrefs *p, const char *path)
         } else if (same(line, "MIRROR")) {
             if (strlen(v) <= PREFS_MIRROR)
                 strcpy(p->mirror, v);
+        } else if (same(line, "BOOTFLAG")) {
+            /* OFF, NO or empty, in any case: disabled */
+            if (!*v || same(v, "OFF") || same(v, "NO"))
+                strcpy(p->bootFlag, "OFF");
+            else if (strlen(v) < sizeof(p->bootFlag))
+                strcpy(p->bootFlag, v);
         }
     }
     Close(f);
@@ -295,6 +307,8 @@ BOOL prefs_save(const struct PrismPrefs *p, const char *path)
                                p->updates == UPD_BOTH ? "BOTH" : "OFF");
     if (p->mirror[0])
         fprintf(f, "MIRROR=%s\n", p->mirror);
+    if (p->bootFlag[0])
+        fprintf(f, "BOOTFLAG=%s\n", p->bootFlag);
     for (i = 0; i < p->nprog; i++)
         fprintf(f, "%s=%s\n", p->prog[i].keep ? "KEEPPROG" : "PROMOTEPROG", p->prog[i].name);
     /* the custom sizes before the MODE lines that name them */
