@@ -510,3 +510,12 @@ Other
 ID_TAB_SCREENS (164//)
 Screens
 ;
+ID_BOOT_FAILSAFE (165//)
+Boot failsafe
+;
+ID_BOOT_FAILSAFE_OFF (166//)
+Failsafe off: no flag file (the mouse button still skips)
+;
+ID_BOOT_FAILSAFE_ON (167//)
+Failsafe on: a start that hangs is skipped at the next boot
+;

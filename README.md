@@ -190,6 +190,7 @@ PrismRTG draws its software pointer instead.
   The hang is detected with a flag file, `ENVARC:Prism.booting`;
   `BOOTFLAG=` in `Prism.prefs` moves it (`BOOTFLAG=Work:Prism.booting`) or
   disables it (`BOOTFLAG=OFF`), for example on a read-only boot volume.
+  PrismPrefs switches it off and on ("Boot failsafe", Other page).
 * **Two boards at once** (1.1 beta 6, emulator-tested so far): with a ZZ9000
   and a GBAPII++ (or Picasso II) in one machine, each on its own monitor,
   PrismRTG drives both. The first board's modes are `PRISM:...` as before,

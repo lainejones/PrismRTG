@@ -676,7 +676,8 @@ If something goes wrong
   A boot-time hang disables PrismRTG on the next boot for recovery. The
   hang is detected with a flag file, ENVARC:Prism.booting. For a
   read-only boot volume, BOOTFLAG=<file> in ENVARC:Prism.prefs moves
-  it, and BOOTFLAG=OFF disables it, from the next boot on.
+  it, and BOOTFLAG=OFF disables it, from the next boot on. "Boot
+  failsafe" on PrismPrefs' Other page switches it off and on.
   With Log "On" in PrismPrefs, PrismD writes T:PrismD.log. "Sync" writes
   each line to SYS:PrismD.log at once - slow, but it is there after a
   machine that stops while starting is reset.

@@ -40,7 +40,8 @@ static const char version[] __attribute__((used)) = "$VER: PrismPrefs " PRISM_RE
 enum { GAD_LIST = 1, GAD_ON, GAD_HZ, GAD_BOARD, GAD_BLIT, GAD_LOG,
        GAD_SAVE, GAD_USE, GAD_DEFAULTS, GAD_CANCEL, GAD_STATUS, GAD_TEST, GAD_BGR,
        GAD_DRAG, GAD_SOFTPTR, GAD_HWOVL, GAD_PROMOTE, GAD_PLIST, GAD_PROG, GAD_PADD, GAD_PKEEP, GAD_PDEL,
-       GAD_UPDATES, GAD_CHECK, GAD_W, GAD_H, GAD_SETSIZE, GAD_GAMMA, GAD_POWER, GAD_MIRROR, GAD_SECMON };
+       GAD_UPDATES, GAD_CHECK, GAD_W, GAD_H, GAD_SETSIZE, GAD_GAMMA, GAD_POWER, GAD_MIRROR, GAD_SECMON,
+       GAD_FAILSAFE };
 
 /* The window is tabbed (as PrismNet Prefs) so that it fits a 640x200 screen
  * with topaz 8: each tab's page has only its own gadgets, the status line
@@ -143,7 +144,10 @@ struct Gui {
     /* the page's gadgets (glist); those of the other pages are NULL */
     struct Gadget *glist, *gList, *gOn, *gHz, *gBoard, *gBlit, *gLog, *gBgr, *gDrag, *gSoft, *gHwOvl;
     struct Gadget *gPromote, *gPList, *gProg, *gUpdates, *gW, *gH, *gSet, *gGamma, *gPower, *gMirror;
-    struct Gadget *gSecMon;
+    struct Gadget *gSecMon, *gFailsafe;
+    /* BOOTFLAG= as it was before Boot failsafe went off, back when it goes
+     * on again ("": the default ENVARC:Prism.booting) */
+    char bootFlagWas[sizeof(((struct PrismPrefs *)0)->bootFlag)];
     char progName[PREFS_PROGNAME + 1]; /* the Program field, kept across tabs */
     struct Menu *menu;
     struct List modes;
@@ -392,6 +396,7 @@ static void show_settings(struct Gui *g)
     gset(g, g->gGamma, GTCY_Active, (ULONG)gamma_index(p->gamma));
     gset(g, g->gPower, GTIN_Number, (ULONG)p->powerSave);
     gset(g, g->gMirror, GTCB_Checked, (ULONG)p->mirrorChip);
+    gset(g, g->gFailsafe, GTCB_Checked, (ULONG)(prefs_boot_flag(p) != NULL));
     if (g->gW && g->gH && g->gSet) {
         /* the size fields follow a custom slot and are ghosted for a fixed one */
         int k = PREFS_SIZE(g->sel) - PREFS_NFIXED;
@@ -568,6 +573,13 @@ static BOOL write_prefs(struct Gui *g, BOOL envarc)
         set_status(g, S(ID_CAN_T_WRITE_ENVARC_PRISM_PREFS, "Can't write ENVARC:Prism.prefs"));
         return FALSE;
     }
+    /* Boot failsafe saved off: a flag left from an earlier start would
+     * otherwise skip PrismRTG once when it is switched on again */
+    if (envarc && !prefs_boot_flag(&g->prefs)) {
+        boot_flag_delete(PRISM_BOOTFLAG);
+        if (g->bootFlagWas[0])
+            boot_flag_delete(g->bootFlagWas);
+    }
     return TRUE;
 }
 
@@ -691,6 +703,7 @@ static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, 0, FPF_ROMFONT };
 #define T_SLEEP     S(ID_SLEEP, "Sleep")
 #define T_LOG       S(ID_LOG, "Log")
 #define T_UPDATES   S(ID_UPDATES, "Updates")
+#define T_FAILSAFE  S(ID_BOOT_FAILSAFE, "Boot failsafe")
 #define T_CHECK     S(ID_CHECK_NOW, "Check now")
 #define T_SAVE      S(ID_SAVE, "Save")
 #define T_USE       S(ID_USE, "Use")
@@ -761,11 +774,12 @@ static void make_layout(struct Gui *g)
     l->bCol = max2(l->bCol, cb + t);
     w = max2(w, 8 + l->bLab + l->bCol + 8);
 
-    /* Other: Gamma, Sleep, Log, Updates with Check now beside it */
+    /* Other: Gamma, Sleep, Log, Updates with Check now beside it, Boot failsafe */
     l->oLab = max2(max2(tlen(g, T_GAMMA), tlen(g, T_SLEEP)), max2(tlen(g, T_LOG), tlen(g, T_UPDATES))) + 8;
     l->oCol = max2(max2(tmax(g, updLabels), tmax(g, gammaLabels)), tmax(g, logLabels)) + 34;
     l->oBtn = tlen(g, T_CHECK) + 24;
     w = max2(w, 8 + l->oLab + l->oCol + 12 + l->oBtn + 8);
+    w = max2(w, 8 + l->oLab + cb + tlen(g, T_FAILSAFE) + 8);
 
     /* the five buttons, the tabs (tabs.c: text + 20 each) */
     t = max2(max2(tlen(g, T_SAVE), tlen(g, T_USE)), max2(tlen(g, T_TEST), max2(tlen(g, T_DEFAULTS), tlen(g, T_CANCEL))));
@@ -860,6 +874,7 @@ static void clear_page(struct Gui *g)
     g->gList = g->gOn = g->gHz = g->gBoard = g->gBlit = g->gLog = g->gBgr = g->gDrag = NULL;
     g->gSoft = g->gHwOvl = g->gPromote = g->gPList = g->gProg = g->gUpdates = NULL;
     g->gW = g->gH = g->gSet = g->gGamma = g->gPower = g->gMirror = g->gSecMon = NULL;
+    g->gFailsafe = NULL;
 }
 
 /* The shown tab's gadgets (glist). Created with their kinds only:
@@ -956,6 +971,9 @@ static BOOL make_page(struct Gui *g)
            GTCY_Labels, (ULONG)updLabels);
         MK(b, BUTTON_KIND, GAD_CHECK, x + l->oCol + 12, y0 + 3 * row, l->oBtn, gh, T_CHECK, PLACETEXT_IN,
            TAG_IGNORE, 0);
+        /* BOOTFLAG=: the flag file that skips a start that hung (prismmon.c) */
+        MK(g->gFailsafe, CHECKBOX_KIND, GAD_FAILSAFE, x, y0 + 4 * row + 1, l->cbw, l->cbh, T_FAILSAFE,
+           PLACETEXT_RIGHT, GTCB_Scaled, TRUE);
         (void)b;
         break;
     }
@@ -1238,6 +1256,17 @@ static void event_loop(struct Gui *g)
                     break;
                 case GAD_CHECK:
                     check_update(g);
+                    break;
+                case GAD_FAILSAFE:
+                    if (gad->Flags & GFLG_SELECTED) {
+                        strcpy(g->prefs.bootFlag, g->bootFlagWas);
+                        set_status(g, S(ID_BOOT_FAILSAFE_ON, "Failsafe on: a start that hangs is skipped at the next boot"));
+                    } else {
+                        if (prefs_boot_flag(&g->prefs))
+                            strcpy(g->bootFlagWas, g->prefs.bootFlag);
+                        strcpy(g->prefs.bootFlag, "OFF");
+                        set_status(g, S(ID_BOOT_FAILSAFE_OFF, "Failsafe off: no flag file (the mouse button still skips)"));
+                    }
                     break;
                 case GAD_SECMON:
                     g->prefs.secondMon = code < sizeof(secValues) ? secValues[code] : SM_SCREEN;

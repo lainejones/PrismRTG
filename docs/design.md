@@ -214,7 +214,7 @@ modes the running PrismD offers, found with `ModeNotAvailable`), Offered + Refre
 mode, Width / Height / Set size for a custom slot; **Screens** - Promote screens, the Programs list with
 Promote / Keep / Remove and the Program field, Drag screens, Soft pointer; **Board** - Board, 2nd
 monitor, Use blitter, Swap red/blue, Video on board, Mirror chipset; **Other** - Gamma, Sleep, Log,
-Updates + Check now. Under the tabs, always there: a status line and Save / Use / Test / Defaults /
+Updates + Check now, Boot failsafe (`BOOTFLAG=`). Under the tabs, always there: a status line and Save / Use / Test / Defaults /
 Cancel (Esc cancels). The window fits a 640x200 NTSC Workbench with topaz 8 (inner 510x176, outer
 518x189 under the 11-line screen title bar; the mode list gets 13 lines) and is never more than 600
 pixels wide: the page is as tall as the screen leaves, between the smallest every page fits (Screens:
