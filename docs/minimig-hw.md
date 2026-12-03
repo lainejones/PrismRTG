@@ -9,7 +9,8 @@ Facts only, read from the core's public source,
 The "card" is not a graphics chip: the core lets the 68k write a frame
 buffer in the DE10-Nano's DDR3, and the MiSTer framework's scaler
 (`sys/ascal.vhd`) shows that buffer instead of the Amiga picture. There
-is no blitter, no sprite, no CRTC and no pixel clock: the scaler
+is no sprite, no CRTC and no pixel clock (and, before `rtl/rtg_blit.v`,
+no blitter; 2.1): the scaler
 takes a size, a pixel format, a row length and a start address, and
 scales the picture to whatever video mode MiSTer.ini sets for HDMI.
 
@@ -89,6 +90,37 @@ All registers read back.
   scaler's line buffers hold `OHRES` pixels, 2304 by default
   (`ascal.vhd` 128); the P96 driver offers up to 2048x2048.
 
+### 2.1 The blitter (`rtl/rtg_blit.v`, newer cores only)
+
+Cores with `rtl/rtg_blit.v` (not in any release core yet) have a
+blitter that fills and copies rectangles of bytes in VRAM. Its registers
+follow the others; on older cores $10-$2F are not decoded and read 0.
+
+| Offset | Bits | Meaning |
+|---|---|---|
+| $10 | 22:0 | SRC (long): source, a VRAM offset |
+| $14 | 22:0 | DST (long): destination, a VRAM offset |
+| $18 | 13:0 | SSTRIDE, bytes from one source row to the next (0: the same row every time) |
+| $1A | 13:0 | DSTRIDE |
+| $1C | 13:0 | WIDTH, bytes per row, at most 16376 (the line buffer) |
+| $1E | 11:0 | HEIGHT, rows |
+| $20 | 31:0 | PAT (long): fill pattern; byte x of a row is byte x&3 of PAT, bits 31-24 first |
+| $24 | 2:0 | CMD. Write: bit 0 copy (0 = fill), bit 1 rows from the last one up (SRC/DST then the last row), bit 2 aborts the current job; a start is ignored while busy. Read: bit 0 busy |
+| $26 | 15:0 | CAPS, read only: **$B117** |
+
+* A copy reads a whole row into the line buffer before writing it, so a
+  row may overlap itself; rows that overlap go bottom-up when the
+  destination lies after the source.
+* Before it starts, the core writes out what the CPU still has queued
+  for DDR; when it is done (before busy clears) it invalidates the
+  core's cached copies of VRAM, a few hundred 114 MHz clocks. Small jobs
+  are faster on the CPU; the driver declines those under 512 bytes.
+* The driver uses it through the operation table (fill and copy only),
+  so anything it declines falls back to the CPU. 8/16/32-bit fills are
+  one pattern fill; 24-bit fills write the first row by CPU and copy it
+  down with SSTRIDE 0. Copies between different surfaces whose memory
+  overlaps are declined.
+
 ## 3. Pixel formats
 
 FORMAT (`ascal.vhd` 41-45): bits 2:0 = 011 8-bit (CLUT), 100 16-bit,
@@ -131,9 +163,10 @@ at 32-bit (2026-11-24).
   `WaitVerticalSync` does nothing); the Amiga's own beam is not in step
   with the HDMI output. The start address is latched at the scaler's
   vertical sync anyway (2).
-* No blitter and no hardware sprite. The frame buffer is DDR, but the
-  CPU reaches it uncached, 16 bits at a time, through the core's chip-bus
-  side (on the AP060 core across two clock domains): far slower than fast
+* No hardware sprite, and on older cores no blitter (2.1). The frame
+  buffer is DDR, but the CPU reaches it uncached (16 bits at a time
+  before the cores with the blitter, which also take longwords), through
+  the core's chip-bus side (on the AP060 core across two clock domains): far slower than fast
   RAM, reads above all. Shadow mode (`PBF_SHADOW`, drawing in fast RAM
   and writing only the changes) was tried on the AP060 core's 68060 and
   was much slower, so the driver draws straight into the frame buffer.

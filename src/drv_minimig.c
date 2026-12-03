@@ -19,8 +19,10 @@
  *     addresses ($02000000, $B80100)
  *   - a 256-entry palette, 8/15/16/24/32-bit pixels in PC byte order or
  *     with red and blue exchanged
- *   - no blitter, no sprite, no vertical blank status: the start address
- *     is taken at the scaler's own vertical sync, so it never tears
+ *   - no sprite, no vertical blank status: the start address is taken at
+ *     the scaler's own vertical sync, so it never tears
+ *   - on newer cores a blitter that fills and copies rectangles of bytes
+ *     in VRAM (BLT_CAPS reads $B117); older ones have none
  *
  * Built with -DMINIMIG_FAKE (tools/mkdriver.sh MINIMIGFAKE ...), the
  * registers are an array and 4 MB of fast RAM is the frame buffer: PrismD
@@ -61,6 +63,29 @@
 #define R_CLUT      0x300       /* 256 longwords $00RRGGBB              */
 #define MM_ID       0x5001
 
+/* the blitter (docs/minimig-hw.md 4): addresses are VRAM offsets, sizes
+ * in bytes; a start is ignored while one runs */
+#define R_BLT_SRC   0x10        /* 22:0 */
+#define R_BLT_DST   0x14        /* 22:0 */
+#define R_BLT_SSTR  0x18        /* 13:0 */
+#define R_BLT_DSTR  0x1A        /* 13:0 */
+#define R_BLT_W     0x1C        /* 13:0, bytes per row */
+#define R_BLT_H     0x1E        /* 11:0, rows */
+#define R_BLT_PAT   0x20        /* fill pattern, bits 31-24 the first byte of a row */
+#define R_BLT_CMD   0x24        /* write: start; read: bit 0 busy */
+#define R_BLT_CAPS  0x26
+#define BLT_FILL    0
+#define BLT_COPY    1
+#define BLT_REV     2           /* rows from the last one up */
+#define BLT_ABORT   4           /* stop and quiesce the current job */
+#define MM_BLT_ID   0xB117
+#define MM_BLT_MAXW 16376       /* the line buffer */
+#define MM_BLT_MAXH 4095
+/* Smaller jobs decline: the CPU is done with them before the blitter has
+ * been set up and the core's cache invalidated (which every blit does). */
+#define MM_BLT_MIN  512
+#define MM_BLT_SPIN 0x400000UL  /* busy polls before giving up (seconds) */
+
 /* FORMAT: bits 2:0 depth, bit 3 1-5-5-5, bit 4 red and blue exchanged */
 #define FMT_8       0x03
 #define FMT_16      0x04
@@ -95,6 +120,13 @@ static UWORD fakeRegs[0x400];
 #define W16(p, off, v) (*(volatile UWORD *)((p)->regs + (off)) = (UWORD)(v))
 #define R16(p, off)    (*(volatile UWORD *)((p)->regs + (off)))
 #define W32(p, off, v) (*(volatile ULONG *)((p)->regs + (off)) = (ULONG)(v))
+#define R32(p, off)    (*(volatile ULONG *)((p)->regs + (off)))
+
+#ifdef MINIMIG_FAKE
+/* set before the probe: the fake core has the blitter, done in software */
+static UBYTE fakeBlitter;
+static void mm_fake_blit(struct MinimigPriv *p);
+#endif
 
 /* the FORMAT value for a PrismRTG pixel format; 0 = not shown (docs/minimig-hw.md 3) */
 static UWORD mm_format(UBYTE pf)
@@ -197,6 +229,135 @@ static void mm_Shutdown(struct PrismBoard *b)
     p->down = TRUE;
 }
 
+/* ---- the blitter ------------------------------------------------------- */
+/* Runs one blit to the end. Before it starts the core writes out what the
+ * CPU still has queued for DDR, and when it is done it invalidates the
+ * core's copies of VRAM, so the CPU and the blitter see the same pixels. */
+static enum PrismResult mm_blit(struct PrismBoard *b, ULONG src, ULONG dst, ULONG sstr,
+                                ULONG dstr, ULONG wb, UWORD h, ULONG pat, UWORD cmd)
+{
+    struct MinimigPriv *p = b->priv;
+    ULONG n = MM_BLT_SPIN;
+    W32(p, R_BLT_SRC, src);
+    W32(p, R_BLT_DST, dst);
+    W16(p, R_BLT_SSTR, sstr);
+    W16(p, R_BLT_DSTR, dstr);
+    W16(p, R_BLT_W, wb);
+    W16(p, R_BLT_H, h);
+    if (!(cmd & BLT_COPY))
+        W32(p, R_BLT_PAT, pat);
+    W16(p, R_BLT_CMD, cmd);
+#ifdef MINIMIG_FAKE
+    if (fakeBlitter)
+        mm_fake_blit(p);
+#endif
+    while (R16(p, R_BLT_CMD) & 1) {
+        if (!--n) {
+            W16(p, R_BLT_CMD, BLT_ABORT);
+#ifdef MINIMIG_FAKE
+            /* The fake register otherwise has no engine to answer the abort. */
+            W16(p, R_BLT_CMD, 0);
+#endif
+            while (R16(p, R_BLT_CMD) & 1)
+                ;
+            return PR_FAILED;
+        }
+    }
+    return PR_DONE;
+}
+
+static BOOL mm_storage(struct PrismBoard *b, const struct PrismSurface *s)
+{
+    return (s->flags & PSF_VRAM) && s->pitch <= MM_MAX_STRIDE &&
+           s->offset <= b->vramSize && s->allocation <= b->vramSize - s->offset;
+}
+
+static BOOL mm_size(ULONG wb, UWORD h)
+{
+    return wb && h && wb <= MM_BLT_MAXW && h <= MM_BLT_MAXH && wb * h >= MM_BLT_MIN;
+}
+
+/* The pattern repeats every 4 bytes, so 8/16/32-bit pixels are one fill.
+ * 24-bit: the CPU writes the first row and the blitter copies it to the
+ * others (a source stride of 0). */
+static enum PrismResult mm_fill(struct PrismBoard *b, const struct PrismSurface *d,
+                                UWORD x, UWORD y, UWORD w, UWORD h, ULONG c)
+{
+    ULONG wb = (ULONG)w * d->bpp, dst, pat;
+    if (!mm_storage(b, d) || !mm_size(wb, h))
+        return PR_DECLINED;
+    dst = d->offset + (ULONG)y * d->pitch + (ULONG)x * d->bpp;
+    switch (d->bpp) {
+    case 1: pat = (c & 0xff) * 0x01010101UL; break;
+    case 2: pat = (c & 0xffff) * 0x00010001UL; break;
+    case 4: pat = c; break;
+    case 3: {
+        volatile UBYTE *o = b->vram + dst;
+        UWORD i;
+        if (h < 2)
+            return PR_DECLINED;
+        for (i = 0; i < w; i++, o += 3) {
+            o[0] = (UBYTE)(c >> 16);
+            o[1] = (UBYTE)(c >> 8);
+            o[2] = (UBYTE)c;
+        }
+        return mm_blit(b, dst, dst + d->pitch, 0, d->pitch, wb, h - 1, 0, BLT_COPY);
+    }
+    default:
+        return PR_DECLINED;
+    }
+    return mm_blit(b, 0, dst, 0, d->pitch, wb, h, pat, BLT_FILL);
+}
+
+/* Byte copies, so any format. The blitter reads a whole row before it
+ * writes it, so rows may overlap themselves; for overlapping rows it goes
+ * from the last one up when the destination lies after the source. */
+static enum PrismResult mm_copy(struct PrismBoard *b, const struct PrismSurface *s,
+                                const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    ULONG wb = (ULONG)w * d->bpp, src, dst;
+    UWORD cmd = BLT_COPY;
+    if (!mm_storage(b, s) || !mm_storage(b, d) || s->bpp != d->bpp || !mm_size(wb, h))
+        return PR_DECLINED;
+    src = s->offset + (ULONG)sy * s->pitch + (ULONG)sx * s->bpp;
+    dst = d->offset + (ULONG)dy * d->pitch + (ULONG)dx * d->bpp;
+    if (s->offset == d->offset && s->pitch == d->pitch) {
+        if (dst > src) {
+            src += (ULONG)(h - 1) * s->pitch;
+            dst += (ULONG)(h - 1) * d->pitch;
+            cmd |= BLT_REV;
+        }
+    } else if (s->offset + s->allocation > d->offset && d->offset + d->allocation > s->offset)
+        return PR_DECLINED;
+    return mm_blit(b, src, dst, s->pitch, d->pitch, wb, h, 0, cmd);
+}
+
+static const struct PrismOps mm_ops = { .fill = mm_fill, .copy = mm_copy };
+
+#ifdef MINIMIG_FAKE
+/* what rtl/rtg_blit.v does, on the fake VRAM */
+static void mm_fake_blit(struct MinimigPriv *p)
+{
+    ULONG src = R32(p, R_BLT_SRC) & 0x7fffff, dst = R32(p, R_BLT_DST) & 0x7fffff;
+    ULONG ss = R16(p, R_BLT_SSTR) & 0x3fff, ds = R16(p, R_BLT_DSTR) & 0x3fff;
+    ULONG w = R16(p, R_BLT_W) & 0x3fff, pat = R32(p, R_BLT_PAT);
+    UWORD h = R16(p, R_BLT_H) & 0xfff, cmd = R16(p, R_BLT_CMD), y;
+    ULONG x;
+    for (y = 0; y < h; y++) {
+        UBYTE *o = p->fakeVram + dst;
+        if (cmd & BLT_COPY)
+            memmove(o, p->fakeVram + src, w);
+        else
+            for (x = 0; x < w; x++)
+                o[x] = (UBYTE)(pat >> (8 * (3 - (x & 3))));
+        src = cmd & BLT_REV ? src - ss : src + ss;
+        dst = cmd & BLT_REV ? dst - ds : dst + ds;
+    }
+    W16(p, R_BLT_CMD, 0);
+}
+#endif
+
 /* ---- the probe --------------------------------------------------------- */
 #ifndef MINIMIG_FAKE
 /* Older cores (every release before November 2026): fixed addresses, no
@@ -240,6 +401,8 @@ static BOOL mm_probe(struct PrismBoard *b)
         return FALSE;
     memset(fakeRegs, 0, sizeof(fakeRegs));
     fakeRegs[R_ID / 2] = MM_ID;
+    if (fakeBlitter)
+        fakeRegs[R_BLT_CAPS / 2] = MM_BLT_ID;
     p->regs      = (volatile UBYTE *)fakeRegs;
     b->name      = "Minimig RTG (fake)";
     b->configDev = NULL;
@@ -269,7 +432,8 @@ static BOOL mm_probe(struct PrismBoard *b)
      * to work) and 15-bit in the same byte order */
     b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) |
                    PF_BIT(PF_BGR24) | PF_BIT(PF_BGRA32);
-    b->flags     = 0;
+    b->flags     = R16(p, R_BLT_CAPS) == MM_BLT_ID ?
+                   PBF_BLIT_24 | PBF_BLIT_32 : 0;
     b->maxWidth  = MM_MAX_W;
     b->maxHeight = MM_MAX_H;
     b->priv      = p;
@@ -284,6 +448,9 @@ static BOOL mm_probe(struct PrismBoard *b)
     b->setPalette      = mm_SetPalette;
     b->setSwitch       = mm_SetSwitch;
     b->shutdown        = mm_Shutdown;
+    /* only fills and copies, through the operation table: it declines
+     * what the CPU does faster (the direct hooks can't) */
+    b->ops             = (b->flags & PBF_BLIT_32) ? &mm_ops : NULL;
     return TRUE;
 }
 

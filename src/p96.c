@@ -680,8 +680,12 @@ static void fill_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
      * that takes 4-byte pixels */
     put_pbm(p, px, c->rgb);
     if (p->inVram && BOARD_CAN(p->bd, fill) && (LONG)n * (by1 - by0 + 1) >= 12 &&
-        (p->bpp <= 2 || (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
-        ULONG v = p->bpp == 1 ? px[0] : p->bpp == 2 ? (((ULONG)px[0] << 8) | px[1]) : be32(px);
+        (p->bpp <= 2 || (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
+         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
+        ULONG v = p->bpp == 1 ? px[0] :
+                  p->bpp == 2 ? (((ULONG)px[0] << 8) | px[1]) :
+                  p->bpp == 3 ? (((ULONG)px[0] << 16) | ((ULONG)px[1] << 8) | px[2]) :
+                  be32(px);
         if (pbm_fill(p,p->bpp,bx0,by0,n,by1-by0+1,v) == PR_DONE) return;
     }
     if (n > 4096) n = 4096;
