@@ -26,7 +26,7 @@ export PATH := /opt/amiga/bin:$(PATH)
 CC     = m68k-amigaos-gcc
 # -flto: inlining across source files, and unreferenced functions left out
 # -fno-tree-loop-distribute-patterns: no loops turned into calls to libnix's slow memset/memcpy
-CFLAGS = -DPRISM_DEBUG -O2 -flto -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall \
+CFLAGS = -DPRISM_DEBUG -O2 -flto -fno-tree-loop-distribute-patterns -m68020-60 -mcrt=nix20 -Wall \
          -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk
 export CC CFLAGS
 
@@ -38,7 +38,7 @@ AMISSL_INC ?= $(HOME)/amissl-sdk/include
 ifneq ($(wildcard $(AMISSL_INC)),)
 HAVE_AMISSL = y
 AMISSL = -I$(AMISSL_INC)
-else ifeq ($(shell printf '\043include <amissl/amissl.h>\n' | PATH='$(PATH)' $(CC) -noixemul -E -x c - >/dev/null 2>&1 && echo y),y)
+else ifeq ($(shell printf '\043include <amissl/amissl.h>\n' | PATH='$(PATH)' $(CC) -mcrt=nix20 -E -x c - >/dev/null 2>&1 && echo y),y)
 HAVE_AMISSL = y
 endif
 

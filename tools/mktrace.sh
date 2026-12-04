@@ -20,7 +20,7 @@ if [ "${1:-}" = ALL ]; then
 else
   cp src/prismd.c out/trace/prismd_trace.c
 fi
-m68k-amigaos-gcc -DPRISM_TRACE -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -noixemul \
+m68k-amigaos-gcc -DPRISM_TRACE -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -mcrt=nix20 \
   -Wall -Wno-pointer-sign -fomit-frame-pointer -ffunction-sections -fdata-sections -Wl,--gc-sections \
   -Isrc -Isrc/p96sdk -s -o out/PrismD.trace out/trace/prismd_trace.c src/prefs.c src/bitmap.c \
   src/present.c src/render.c src/area.c src/gels.c src/selftest.c src/pointer.c src/cgx.c src/cgxvideo.c src/p96.c \

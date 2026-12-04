@@ -10,7 +10,7 @@ export PATH=/opt/amiga/bin:$PATH
 CC=${CC:-m68k-amigaos-gcc}
 VAMOS=${VAMOS:-$(command -v vamos || echo "$HOME/amitools-venv/bin/vamos")}
 mkdir -p out/tests
-$CC -O2 -m68020-60 -noixemul -Wall -Wextra \
+$CC -O2 -m68020-60 -mcrt=nix20 -Wall -Wextra \
     -Wno-pointer-sign -Isrc -Isrc/p96sdk \
     -o out/tests/p96_adapter tests/p96_adapter.c src/boardops.c src/rtg_ops.c
 echo "== p96_adapter"

@@ -87,5 +87,5 @@ and [Windows RTG backend](https://github.com/tonioni/WinUAE/blob/master/od-win32
 including all four byte depths, mode bounds, host fills and copies,
 fallback rendering, palette and sprite calls. It reports through the
 Amiga serial port and retains the context until reset. `sh tests/architecture.sh`
-builds it (amiga-gcc, `-O2 -m68020-60 -noixemul -Isrc -Isrc/p96sdk`,
+builds it (amiga-gcc, `-O2 -m68020-60 -mcrt=nix20 -Isrc -Isrc/p96sdk`,
 linked with `src/boardops.c` and `src/rtg_ops.c`).

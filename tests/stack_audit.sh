@@ -15,7 +15,7 @@ export PATH=/opt/amiga/bin:$PATH
 CC=${CC:-m68k-amigaos-gcc}
 OUT=out/stack
 rm -rf $OUT && mkdir -p $OUT
-F="-DPRISM_DEBUG -O2 -m68020-60 -noixemul -Wall -Wno-pointer-sign -fomit-frame-pointer -fstack-usage -Isrc -Isrc/p96sdk"
+F="-DPRISM_DEBUG -O2 -m68020-60 -mcrt=nix20 -Wall -Wno-pointer-sign -fomit-frame-pointer -fstack-usage -Isrc -Isrc/p96sdk"
 for s in prismd prefs bitmap present render gels selftest pointer cgx p96 boardops driver_loader; do
     $CC $F -S -o $OUT/$s.s src/$s.c
 done

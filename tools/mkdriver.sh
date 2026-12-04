@@ -18,7 +18,7 @@ fi
 NAME=$1; shift
 export PATH=/opt/amiga/bin:$PATH
 CC=${CC:-m68k-amigaos-gcc}
-CFLAGS=${CFLAGS:-"-DPRISM_DEBUG -O2 -flto -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk"}
+CFLAGS=${CFLAGS:-"-DPRISM_DEBUG -O2 -flto -fno-tree-loop-distribute-patterns -m68020-60 -mcrt=nix20 -Wall -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk"}
 OUT=${OUT:-out/Drivers}
 mkdir -p "$OUT"
 # Strip at link time with -s, never with m68k-amigaos-strip (see the Makefile).

@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")/.."
 export PATH=/opt/amiga/bin:$PATH
-F="-DPRISM_ABI_PROBE -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk"
+F="-DPRISM_ABI_PROBE -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -mcrt=nix20 -Wall -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk"
 m68k-amigaos-gcc $F -ffunction-sections -fdata-sections -Wl,--gc-sections -s -o out/PrismD.abiprobe src/prismd.c src/prefs.c \
   src/bitmap.c src/present.c src/render.c src/area.c src/gels.c src/selftest.c src/pointer.c src/cgx.c src/cgxvideo.c src/p96.c \
   src/stubs.S src/p2c.S src/boardops.c src/driver_loader.c src/arexx.c -lm
