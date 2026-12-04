@@ -22,8 +22,9 @@ Done 2026-10-13: monitor power saving (3), the CyberGraphX 43 calls (7), Picasso
    everything else stays on the CPU path (HWOVERLAY=OFF forces it).
 2. **A mode editor.** Custom resolutions and refresh rates per monitor
    with a test button, as Picasso96Mode and CGXMode have. Where the driver
-   computes its own timings (the Cirrus family, UAE) any size can be
-   offered; the ZZ9000 has a fixed list in its firmware.
+   computes its own timings (the Cirrus family, UAE, and the ZZ9000 from
+   firmware 2.8.0, which takes custom modelines) any size can be offered;
+   the Z3660 has a fixed list in its firmware.
 3. **Monitor power saving.** DPMS standby and off from the screen
    blanker. The Cirrus register bits are in docs/cirrus-picasso2-hw.md
    (GRE on the 5428, the sync bits on the 5434). Done 2026-10-13:

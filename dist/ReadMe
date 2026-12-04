@@ -607,9 +607,12 @@ Your own sizes
   (a multiple of 8) and a height, Set size, and Test shows it at once.
   PrismD offers it after a restart at every depth the board manages.
   The Picasso II family computes a VESA timing for any size within its
-  pixel clock (1152x864, 1360x768 ...); the ZZ9000 shows the sizes its
-  firmware has (1600x1200, 720x576, 2560x1440 ...). In the prefs file:
-  CUSTOM1=1152x864 .. CUSTOM4=.
+  pixel clock (1152x864, 1360x768 ...). The ZZ9000 does the same with
+  BlitterStudio firmware 2.8.0 or later, up to a 165 MHz pixel clock and
+  2560 pixels wide (1920x1200 at 60 Hz works, 2560x1600 does not), and
+  takes the refresh rates from PrismPrefs too; an older firmware shows
+  only its own sizes (1600x1200, 720x576, 2560x1440 ...). In the prefs
+  file: CUSTOM1=1152x864 .. CUSTOM4=.
 
 Update check
   "Updates" in PrismPrefs (GitHub, a mirror, or GitHub then the mirror)

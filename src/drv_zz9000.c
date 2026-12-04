@@ -5,10 +5,13 @@
  * drv_zz9000.c - MNT ZZ9000 board driver.
  *
  * Written from docs/zz9000-hw.md, checked against the v2.8.1 driver and
- * firmware sources (ZZ9000.card 2.13). The firmware owns all video timing: a
- * mode is one write to MODE (0x02), the displayed framebuffer is set with
- * the pan registers, and native Amiga video is shown by pointing the pan at
- * the capture buffer and turning capture on.
+ * firmware sources (ZZ9000.card 2.13). The firmware owns the video output:
+ * a size it has a preset for is one write to MODE (0x02); any other size
+ * (BlitterStudio firmware 2.8.0+, capability ZZ_FW_CAP_CUSTOM_MODE) is a
+ * modeline Prism computes and stages through the custom-mode registers
+ * (docs/zz9000-hw.md 2.6). The displayed framebuffer is set with the pan
+ * registers, and native Amiga video is shown by pointing the pan at the
+ * capture buffer and turning capture on.
  *
  * Every register is 16 bits wide. Addresses handed to the card are byte
  * offsets from VRAM = board + 0x10000. Zorro III boards take blitter-style
@@ -54,6 +57,35 @@ extern struct ExpansionBase *ExpansionBase;
 #define REG_CX_DATA_LO  0x1002
 #define REG_CX_OP       0x1004
 #define REG_CAPTURE     0x1006
+
+/* custom modeline registers (firmware 2.8.0+): zz_custom_mode.h in
+ * zz9000-firmware and custom_modeline.h in zz9000-drivers, both
+ * GPL-3.0-or-later; 16-bit writes on Zorro II and III alike */
+#define CAP_CUSTOM_MODE   (1 << 7)    /* REG_FW_CAPS bit: custom modelines   */
+#define REG_CUSTOM_PARAM  0x52
+#define REG_CUSTOM_VALUE  0x54
+#define REG_CUSTOM_SELECT 0x56
+#define REG_CUSTOM_COMMIT 0x58
+#define CUSTOM_SLOT       20
+#define CUSTOM_OK         1           /* the commit status: 2 invalid, 3 PLL */
+#define CP_HRES    0                  /* PARAM ids                           */
+#define CP_VRES    1
+#define CP_HSTART  2
+#define CP_HEND    3
+#define CP_HTOTAL  4
+#define CP_VSTART  5
+#define CP_VEND    6
+#define CP_VTOTAL  7
+#define CP_POLARITY 8
+#define CP_MUL     13
+#define CP_DIV     14
+#define CP_DIV2    15
+#define CUSTOM_MIN_W   320
+#define CUSTOM_MAX_W   2560
+#define CUSTOM_MIN_H   200
+#define CUSTOM_MAX_TOTAL 4095
+#define CUSTOM_MIN_HZ  25000000UL     /* pixel clock limits                  */
+#define CUSTOM_MAX_HZ  165000000UL
 
 #define VRAM_OFFSET     0x10000
 #define CAPTURE_OFFSET  0xe00000      /* native video capture buffer         */
@@ -124,6 +156,13 @@ extern struct ExpansionBase *ExpansionBase;
 #define GD_U8USER0   48
 #define GD_CLUT1     92
 
+/* A custom modeline as the firmware takes it: active size, sync positions,
+ * totals and the pixel clock's PLL tuple (output = 100 MHz * mul / div /
+ * div2). The polarity is always 0, see zz_custom_timing. */
+struct ZZCustom {
+    UWORD w, h, hstart, hend, htotal, vstart, vend, vtotal, mul, div, div2;
+};
+
 struct ZZPriv {
     BOOL  z3;
     UBYTE *gfxdata;
@@ -133,6 +172,10 @@ struct ZZPriv {
     ULONG panOffset;
     ULONG capOffset;       /* pan that shows the native capture          */
     ULONG splitBottom;     /* the split's lower part, kept when it ends  */
+    BOOL  customCaps;      /* firmware takes custom modelines            */
+    BOOL  isCustom;        /* the mode shown is `custom`, not `mode`     */
+    BOOL  capture;         /* the monitor shows the Amiga's own video    */
+    struct ZZCustom custom;
     UBYTE saved[GD_CLUT1]; /* mailbox header, while the card is borrowed */
 };
 
@@ -581,21 +624,23 @@ static void zz_CursorMove(struct PrismBoard *b, WORD x, WORD y)
     Permit();
 }
 
-/* Firmware modeline ids, by output size. */
-static const struct { UWORD w, h; UBYTE id; } zz_modes[] = {
-    { 1280,  720,  0 }, {  800,  600,  1 }, {  640,  480,  2 },
-    { 1024,  768,  3 }, { 1280, 1024,  4 }, { 1920, 1080,  5 },
-    {  720,  576,  6 }, {  720,  480,  8 }, {  640,  512,  9 },
-    { 1600, 1200, 10 }, { 2560, 1440, 11 }, {  640,  400, 16 },
-    { 1920,  800, 17 },
+/* Firmware modeline ids, by output size, with the refresh each one really
+ * has (from its timing in zz9000-drivers rtg/mode_timing.h: 640x400 is a
+ * 640x480 frame). */
+static const struct { UWORD w, h; UBYTE id, hz; } zz_modes[] = {
+    { 1280,  720,  0, 60 }, {  800,  600,  1, 60 }, {  640,  480,  2, 60 },
+    { 1024,  768,  3, 60 }, { 1280, 1024,  4, 60 }, { 1920, 1080,  5, 60 },
+    {  720,  576,  6, 50 }, {  720,  480,  8, 60 }, {  640,  512,  9, 60 },
+    { 1600, 1200, 10, 60 }, { 2560, 1440, 11, 30 }, {  640,  400, 16, 60 },
+    { 1920,  800, 17, 60 },
 };
 
-static int zz_mode_id(UWORD w, UWORD h)
+static int zz_mode_index(UWORD w, UWORD h)
 {
     int i;
     for (i = 0; i < (int)(sizeof(zz_modes) / sizeof(zz_modes[0])); i++)
         if (zz_modes[i].w == w && zz_modes[i].h == h)
-            return zz_modes[i].id;
+            return i;
     return -1;
 }
 
@@ -623,13 +668,238 @@ static void zz_pan(struct PrismBoard *b)
     }
 }
 
-/* Validate a mode without touching the card: returns the MODE register
- * value (or -1) and fills m->bytesPerRow and the firmware colour mode. */
-static LONG zz_check(struct PrismMode *m, UBYTE *cmOut)
+/* ---- custom modelines (firmware 2.8.0+) --------------------------------
+ * A size the firmware has no preset for, or a refresh rate its preset does
+ * not run at: Prism computes the timing and the PLL tuple, the firmware
+ * checks them and applies them in one transaction (SELECT, PARAM/VALUE
+ * pairs, COMMIT, then read the status). The arithmetic is host-tested
+ * (tests/zz9000_modes.c); it is all 32-bit integer, since the 68060 traps
+ * on 64-bit divides and there is no FPU to count on. */
+
+/* floor(100 MHz * mul / den) and the remainder, without a 64-bit product:
+ * the quotient of the whole part, then mul additions of the remainder. */
+static ULONG zz_mul_100mhz(ULONG mul, ULONG den, ULONG *rem)
 {
+    ULONG q = mul * (100000000UL / den), r = 0, r1 = 100000000UL % den, i;
+    for (i = 0; i < mul; i++) {
+        r += r1;
+        if (r >= den) {
+            r -= den;
+            q++;
+        }
+    }
+    *rem = r;
+    return q;
+}
+
+/* The pixel clock of a PLL tuple, 0 for a tuple the firmware's PLL setup
+ * refuses (a 100 MHz reference, 20..100 MHz phase detector, 1000..1500 MHz
+ * VCO). Ported from zz_custom_clock_hz in zz9000-firmware's
+ * zz_custom_mode.h (GPL-3.0-or-later): the same rounding. */
+static ULONG zz_clock_hz(UWORD mul, UWORD div, UWORD div2)
+{
+    ULONG den, q, r;
+    if (mul < 2 || mul > 64 || div < 1 || div > 5 || div2 < 1 || div2 > 128 ||
+        100UL * mul < 1000UL * div || 100UL * mul > 1500UL * div)
+        return 0;
+    den = (ULONG)div * div2;
+    q = zz_mul_100mhz(mul, den, &r);
+    return r >= den - den / 2 ? q + 1 : q;
+}
+
+/* The nearest legal PLL tuple for a pixel clock, stored in t, and the clock
+ * it gives; 0 if the request is outside 25..165 MHz or the best tuple is
+ * more than 0.5% off. Ported from zz_custom_resolve_clock in the same
+ * header: the same search order, so the same tuple (ties keep the first). */
+static ULONG zz_resolve_clock(ULONG requested, struct ZZCustom *t)
+{
+    ULONG best_error = 0xffffffffUL, best_hz = 0;
+    UWORD mul, div, best_mul = 0, best_div = 0, best_div2 = 0;
+
+    if (requested < CUSTOM_MIN_HZ || requested > CUSTOM_MAX_HZ)
+        return 0;
+    for (div = 1; div <= 5 && best_error != 0; div++)
+        for (mul = 10 * div; mul <= 64 && mul <= 15 * div && best_error != 0; mul++) {
+            ULONG rem, output_div, candidate;
+            output_div = zz_mul_100mhz(mul, requested * div, &rem);
+            for (candidate = output_div; candidate <= output_div + 1 && best_error != 0;
+                 candidate++) {
+                ULONG hz, error;
+                if (candidate < 1 || candidate > 128)
+                    continue;
+                hz = zz_clock_hz(mul, div, (UWORD)candidate);
+                if (hz < CUSTOM_MIN_HZ || hz > CUSTOM_MAX_HZ)
+                    continue;
+                error = hz > requested ? hz - requested : requested - hz;
+                if (error < best_error) {
+                    best_error = error;
+                    best_hz = hz;
+                    best_mul = mul;
+                    best_div = div;
+                    best_div2 = (UWORD)candidate;
+                }
+            }
+        }
+    if (!best_hz || best_error > requested / 200)
+        return 0;
+    t->mul = best_mul;
+    t->div = best_div;
+    t->div2 = best_div2;
+    return best_hz;
+}
+
+/* The firmware's geometry limits (zz_custom_geometry_valid, polarity aside) */
+static BOOL zz_geometry_ok(const struct ZZCustom *t)
+{
+    return t->w >= CUSTOM_MIN_W && t->w <= CUSTOM_MAX_W && !(t->w & 7) && t->h >= CUSTOM_MIN_H &&
+           t->w < t->hstart && t->hstart < t->hend && t->hend < t->htotal &&
+           t->htotal <= CUSTOM_MAX_TOTAL && t->h < t->vstart && t->vstart < t->vend &&
+           t->vend < t->vtotal && t->vtotal <= CUSTOM_MAX_TOTAL;
+}
+
+/* VESA GTF, as drv_picasso2.c's p2_gtf has it, for the firmware's limits:
+ * 8-pixel cells, sync 8% of the line, 550 us of vertical sync and back
+ * porch, 1 line of front porch, 3 sync lines. The blanking share is
+ * C' - M' * hperiod with at least 20%, as the standard has it. */
+static BOOL zz_gtf(ULONG w, ULONG h, ULONG hz, struct ZZCustom *t)
+{
+    ULONG hperiod, vsbp, duty10, hblank, htotal, hsync, hfront;
+
+    hperiod = (1000000000UL / hz - 550000UL) / (h + 1);      /* a line, in ns */
+    if (!hperiod)
+        return FALSE;
+    vsbp = (550000UL + hperiod / 2) / hperiod;               /* sync + back porch, lines */
+    if (vsbp < 4)
+        vsbp = 4;
+    duty10 = (3 * hperiod) / 1000;                           /* M' * hperiod, tenths */
+    duty10 = duty10 < 100 ? 300 - duty10 : 200;              /* blanking, at least 20% */
+    hblank = (w * duty10 / (1000 - duty10) + 8) / 16 * 16;
+    htotal = w + hblank;
+    hsync = ((htotal * 8 / 100) + 4) / 8 * 8;
+    if (hblank / 2 < hsync + 8)          /* no room for the sync in the blanking */
+        return FALSE;
+    hfront = hblank / 2 - hsync;
+    if (htotal > CUSTOM_MAX_TOTAL || h + 1 + vsbp > CUSTOM_MAX_TOTAL)
+        return FALSE;
+    t->hstart = w + hfront;
+    t->hend = t->hstart + hsync;
+    t->htotal = htotal;
+    t->vstart = h + 1;
+    t->vend = h + 4;
+    t->vtotal = h + 1 + vsbp;
+    return TRUE;
+}
+
+/* VESA CVT reduced blanking (v1), for what GTF would need more than 165 MHz:
+ * a line of w + 160 pixels (front porch 48, sync 32, back porch 80), 3 lines
+ * of front porch, a vertical sync of 4 to 10 lines by aspect ratio, 6 lines
+ * of back porch at least, and a blank of at least 460 us. */
+static BOOL zz_cvt_rb(ULONG w, ULONG h, ULONG hz, struct ZZCustom *t)
+{
+    ULONG hperiod, vbi, vsync;
+
+    hperiod = (1000000000UL / hz - 460000UL) / h;
+    if (!hperiod)
+        return FALSE;
+    vsync = h * 4 / 3 == w ? 4 : h * 16 / 9 == w ? 5 : h * 16 / 10 == w ? 6 :
+            h * 5 / 4 == w || h * 15 / 9 == w ? 7 : 10;
+    vbi = 460000UL / hperiod + 1;
+    if (vbi < 3 + vsync + 6)
+        vbi = 3 + vsync + 6;
+    t->hstart = w + 48;
+    t->hend = w + 80;
+    t->htotal = w + 160;
+    t->vstart = h + 3;
+    t->vend = h + 3 + vsync;
+    t->vtotal = h + vbi;
+    if (h + vbi > CUSTOM_MAX_TOTAL)
+        return FALSE;
+    return TRUE;
+}
+
+/* Timing for w x h at hz (Hz): GTF, or CVT-RB when GTF's pixel clock is
+ * over 165 MHz; then the PLL tuple, and the refresh rate the tuple really
+ * gives in *achieved. FALSE for anything outside the firmware's limits.
+ *
+ * The sync polarity is 0 (both positive) throughout. The firmware has one
+ * polarity bit for both syncs, the formatter takes a single bit, so a
+ * timing's own mixed polarity (GTF: HSync negative, VSync positive; CVT-RB
+ * the other way round) cannot be passed on; the output is HDMI/DVI, where
+ * the sink takes its timing from the blanking and the sync polarity carries
+ * nothing. */
+static BOOL zz_custom_timing(UWORD w, UWORD h, UBYTE hz, struct ZZCustom *t, UBYTE *achieved)
+{
+    ULONG req, frame, clk;
+
+    if (w < CUSTOM_MIN_W || w > CUSTOM_MAX_W || (w & 7) || h < CUSTOM_MIN_H || hz < 30 || hz > 120)
+        return FALSE;
+    t->w = w;
+    t->h = h;
+    if (!zz_gtf(w, h, hz, t) || !zz_geometry_ok(t))
+        return FALSE;
+    req = (ULONG)t->htotal * t->vtotal * hz;       /* totals <= 4095: fits 32 bits */
+    if (req > CUSTOM_MAX_HZ) {
+        if (!zz_cvt_rb(w, h, hz, t) || !zz_geometry_ok(t))
+            return FALSE;
+        req = (ULONG)t->htotal * t->vtotal * hz;
+    }
+    if (!(clk = zz_resolve_clock(req, t)))
+        return FALSE;
+    frame = (ULONG)t->htotal * t->vtotal;
+    *achieved = (UBYTE)((clk + frame / 2) / frame);
+    return TRUE;
+}
+
+static void zz_param(struct PrismBoard *b, UWORD id, UWORD value)
+{
+    W16(b, REG_CUSTOM_PARAM, id);
+    W16(b, REG_CUSTOM_VALUE, value);
+}
+
+/* Stage a custom modeline and commit it; the commit's colour mode is the
+ * real format (no scaling on custom modes). A firmware that refuses keeps
+ * or restores the output it had. */
+static BOOL zz_commit_custom(struct PrismBoard *b, const struct ZZCustom *t, UBYTE cm)
+{
+    W16(b, REG_CUSTOM_SELECT, CUSTOM_SLOT);
+    zz_param(b, CP_HRES, t->w);
+    zz_param(b, CP_VRES, t->h);
+    zz_param(b, CP_HSTART, t->hstart);
+    zz_param(b, CP_HEND, t->hend);
+    zz_param(b, CP_HTOTAL, t->htotal);
+    zz_param(b, CP_VSTART, t->vstart);
+    zz_param(b, CP_VEND, t->vend);
+    zz_param(b, CP_VTOTAL, t->vtotal);
+    zz_param(b, CP_POLARITY, 0);
+    zz_param(b, CP_MUL, t->mul);
+    zz_param(b, CP_DIV, t->div);
+    zz_param(b, CP_DIV2, t->div2);
+    W16(b, REG_CUSTOM_COMMIT, CUSTOM_SLOT | (cm << 8));
+    return R16(b, REG_CUSTOM_COMMIT) == CUSTOM_OK;
+}
+
+/* the bit zz_check sets in its result for a custom mode (the preset ones
+ * are the 16-bit MODE register value) */
+#define ZZ_CHK_CUSTOM 0x10000L
+
+/* Validate a mode without touching the card: returns the MODE register
+ * value for a preset, or ZZ_CHK_CUSTOM | colormode << 8 with the timing in
+ * *t for a custom one, or -1; fills m->bytesPerRow and m->refresh (the rate
+ * the mode will really run at) and the firmware colour mode.
+ *
+ * A size with a preset keeps the preset when the refresh is 0 or within 1 Hz
+ * of the preset's (a firmware without custom modes ignores the refresh, as
+ * it always did). Anything else needs the capability and a timing inside the
+ * firmware's limits. Custom modes are not pixel-doubled, so the small sizes
+ * (below 640x480) are presets only. */
+static LONG zz_check(struct PrismBoard *b, struct PrismMode *m, UBYTE *cmOut, struct ZZCustom *t)
+{
+    struct ZZPriv *p = b->priv;
     UWORD ow = m->width, oh = m->height, scale = 0;
-    int id;
-    UBYTE cm, bpp;
+    int i;
+    UBYTE cm, bpp, hz = 0;
+    ULONG bpr;
+    LONG res;
 
     switch (m->format) {
     case PF_CLUT8:    cm = CM_8BIT;  bpp = 1; break;
@@ -640,40 +910,91 @@ static LONG zz_check(struct PrismMode *m, UBYTE *cmOut)
     }
     if (m->width < 320 || m->height < 200)
         return -1;
+    if (m->pitchPixels && (m->pitchPixels < m->width || m->pitchPixels > 8192))
+        return -1;
+    bpr = (ULONG)(m->pitchPixels ? m->pitchPixels : m->width) * bpp;
+    if (bpr * m->height > b->vramSize)
+        return -1;
     /* small modes are shown pixel-doubled inside the 2x output mode */
     if (m->width < 640 && m->height < 480) {
         ow = m->width * 2;
         oh = m->height * 2;
         scale = 3;
     }
-    if ((id = zz_mode_id(ow, oh)) < 0)
+    i = zz_mode_index(ow, oh);
+    if (i >= 0 && (!p->customCaps || !m->refresh || (m->refresh + 1 >= zz_modes[i].hz &&
+                                                      m->refresh <= zz_modes[i].hz + 1))) {
+        res = zz_modes[i].id | (cm << 8) | (scale << 12);
+        hz = zz_modes[i].hz;
+    } else if (p->customCaps && !scale &&
+               zz_custom_timing(m->width, m->height, m->refresh ? m->refresh : 60, t, &hz)) {
+        res = ZZ_CHK_CUSTOM | (cm << 8);
+    } else
         return -1;
-    if (m->pitchPixels && (m->pitchPixels < m->width || m->pitchPixels > 8192))
-        return -1;
-    m->bytesPerRow = (ULONG)(m->pitchPixels ? m->pitchPixels : m->width) * bpp;
+    m->bytesPerRow = bpr;
+    m->refresh = hz;
     *cmOut = cm;
-    return id | (cm << 8) | (scale << 12);
+    return res;
 }
 
 static BOOL zz_CheckMode(struct PrismBoard *b, struct PrismMode *m)
 {
+    struct ZZCustom t;
     UBYTE cm;
-    return zz_check(m, &cm) >= 0;
+    return zz_check(b, m, &cm, &t) >= 0;
+}
+
+/* Show what the card is set to: a preset is one MODE write, a custom
+ * modeline a staged transaction. FALSE if the firmware refuses it. */
+static BOOL zz_apply(struct PrismBoard *b)
+{
+    struct ZZPriv *p = b->priv;
+
+    if (p->isCustom)
+        return zz_commit_custom(b, &p->custom, p->colormode);
+    W16(b, REG_MODE, p->mode);
+    return TRUE;
+}
+
+/* the monitor to the Amiga's video: the pan on the capture, capture on */
+static void zz_show_native(struct PrismBoard *b)
+{
+    struct ZZPriv *p = b->priv;
+
+    W16(b, REG_PAN_HI, p->capOffset >> 16);
+    W16(b, REG_PAN_LO, p->capOffset & 0xffff);
+    W16(b, REG_CAPTURE, 1);
+    p->capture = TRUE;
 }
 
 static BOOL zz_SetMode(struct PrismBoard *b, struct PrismMode *m)
 {
     struct ZZPriv *p = b->priv;
+    struct ZZCustom t;
     LONG mode;
     UBYTE cm;
 
-    if ((mode = zz_check(m, &cm)) < 0)
+    if ((mode = zz_check(b, m, &cm, &t)) < 0)
         return FALSE;
-    p->mode = mode;
+    W16(b, REG_CAPTURE, 0);
+    if (mode & ZZ_CHK_CUSTOM) {
+        if (!zz_commit_custom(b, &t, cm)) {
+            /* the firmware kept the output it had; the capture switch
+             * is ours to put back */
+            if (p->capture)
+                zz_show_native(b);
+            return FALSE;
+        }
+        p->isCustom = TRUE;
+        p->custom = t;
+    } else {
+        p->isCustom = FALSE;
+        p->mode = mode;
+        W16(b, REG_MODE, p->mode);
+    }
     p->width = m->pitchPixels ? m->pitchPixels : m->width;   /* the pan width: the row's pixels */
     p->colormode = cm;
-    W16(b, REG_CAPTURE, 0);
-    W16(b, REG_MODE, p->mode);
+    p->capture = FALSE;
     zz_pan(b);
     return TRUE;
 }
@@ -751,13 +1072,11 @@ static void zz_SetSwitch(struct PrismBoard *b, BOOL rtg)
 
     if (rtg) {
         W16(b, REG_CAPTURE, 0);
-        W16(b, REG_MODE, p->mode);
+        p->capture = FALSE;
+        zz_apply(b);
         zz_pan(b);
-    } else {
-        W16(b, REG_PAN_HI, p->capOffset >> 16);
-        W16(b, REG_PAN_LO, p->capOffset & 0xffff);
-        W16(b, REG_CAPTURE, 1);
-    }
+    } else
+        zz_show_native(b);
 }
 
 static void zz_WaitVBlank(struct PrismBoard *b)
@@ -842,6 +1161,13 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
      * that doesn't place the capture itself, use the old origin. Reads
      * only: the capture mode itself stays what ZZ9000.CFG made it. */
     caps = R16(b, REG_FW_CAPS);
+    p->customCaps = (caps & CAP_CUSTOM_MODE) != 0;
+    /* Until a mode is set the monitor is taken to show the Amiga's video:
+     * at PrismD's start nothing else drives the card, and a refused custom
+     * mode then puts the capture back. PrismTest, borrowing the card from
+     * Picasso96, gets the Amiga's video back that way too, as it does at
+     * the end of every run (setSwitch FALSE). */
+    p->capture = TRUE;
     W16(b, REG_CFG_KEY, CFG_KEY_VCAP_MODE);
     vmode = R16(b, REG_CFG_KEY);
     if (!R16(b, REG_CFG_PRESENT))

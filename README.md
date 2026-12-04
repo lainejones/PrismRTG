@@ -19,7 +19,7 @@ the native drivers do not need them.
 
 | Card | Chip | Tested on | Status |
 |---|---|---|---|
-| MNT ZZ9000, Zorro III | firmware 2.9.1 | A4000, 68060 | Real hardware. Blitter fills, copies, text, lines; hardware pointer. 8/16/32-bit, tested up to 1280x1024 (1920x1080 is offered too, and up to 2560x1440 with the larger sizes switched on). Monitor sleep from firmware 2.7, video overlay from 2.8. |
+| MNT ZZ9000, Zorro III | firmware 2.9.1 | A4000, 68060 | Real hardware. Blitter fills, copies, text, lines; hardware pointer. 8/16/32-bit, tested up to 1280x1024 (1920x1080 is offered too, and up to 2560x1440 with the larger sizes switched on). Monitor sleep from firmware 2.7, video overlay from 2.8. Your own sizes and refresh rates (custom modelines) need BlitterStudio firmware 2.8.0 or later. |
 | GBAPII++ (Picasso II remake) | Cirrus GD5434, 2 MB | A2000, 68030 | Real hardware. Blitter fills, copies, text (8/16/32-bit); hardware pointer. 8/16-bit up to 1024x768, 24-bit 640x480, 32-bit 800x600. |
 | Z3660 accelerator (A4000), RTG output | firmware 1.03+, `autoconfig_rtg YES` | A4000, 68060 | Real hardware. 8/15/16-bit in the firmware's fixed modes, 32-bit up to a 108 MHz pixel clock (1280x1024, 1600x900), 320x200/240 doubled; hardware pointer, the monitor switch (`monitor_switch` in z3660cfg.txt, or `ENV:Z3660-MONSWITCH`). Blitter fills, copies, text, lines, planar blits. |
 | Village Tronic Picasso II / II+ | Cirrus GD5426/28 | WinUAE only | Emulation only: never run on a real card. 8/16-bit, 24-bit 640x480. |
@@ -464,9 +464,15 @@ picks one for PrismRTG's tools alone. There are no translations yet:
   manages. Whether a board can show a size is its driver's call: the
   Cirrus family (Picasso II, GBAPII++, Piccolo, Spectrum) computes a VESA
   GTF timing for any size up to 2048x1016 within its pixel clock, so an
-  unusual monitor's 1152x864 or 1360x768 works; the ZZ9000 has its
-  firmware's list (720x576, 720x480, 640x512 and 1920x800 are in it but
-  not in PrismRTG's list); a P96 card driver has its own.
+  unusual monitor's 1152x864 or 1360x768 works; the ZZ9000 (BlitterStudio
+  firmware 2.8.0 or later) sends a computed timing as a custom modeline,
+  with a pixel clock of 25 to 165 MHz and a width of 320 to 2560 (VESA GTF,
+  or CVT reduced blanking where GTF would need more than 165 MHz, so
+  1920x1200 at 60 Hz works and 2560x1600 does not); the same goes for the
+  refresh rates in PrismPrefs where a firmware size runs at another rate.
+  An older ZZ9000 firmware shows only its own sizes (720x576, 720x480,
+  640x512 and 1920x800 are in them but not in PrismRTG's list); a P96
+  card driver has its own.
 * **Update check** ("Updates" in PrismPrefs, `UPDATES=GITHUB|MIRROR|BOTH`,
   then "Check now"): `C:PrismUpdate` asks GitHub's release API, or a mirror
   (`MIRROR=https://host/dir/`, a directory with `latest.txt` holding

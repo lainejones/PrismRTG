@@ -19,7 +19,9 @@
  *   CUSTOM1=1152x864            (a size of the user's own, slots 11-14; up to
  *                                CUSTOM4; a board shows it if its driver can
  *                                time it - the Cirrus family computes a VESA
- *                                GTF timing, the ZZ9000 has its firmware's list)
+ *                                GTF timing, the ZZ9000 (firmware 2.8.0+)
+ *                                sends one as a custom modeline, and older
+ *                                firmware shows only its preset sizes)
  *   PROMOTE=ON|OFF              (native-chipset screens open on the board)
  *   PROMOTEPROG=<program>       (promoted even with PROMOTE=OFF)
  *   KEEPPROG=<program>          (left on the chipset even with PROMOTE=ON)
