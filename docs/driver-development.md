@@ -319,6 +319,16 @@ stand down and nothing a driver does changes.
   ZZ9000 driver uses the firmware's SetSplitPosition, which takes any
   offset; it applies the line at the next blank but the offset at once,
   so ending a split keeps the last `bottom` rather than writing 0.
+* **Gamma:** `setGamma(b, hundredths)` (optional, a member after
+  `setSplit`) takes GAMMA= in hundredths when it is not 1.0, once, after
+  the first `setMode`. A board that can curve its output at scan-out
+  returns TRUE and applies it while it shows a PrismRTG screen, at every
+  depth; PrismD then loads its palettes as they are. `setSwitch(b, FALSE)`
+  gives the Amiga's video back what the board had before. Return FALSE (or
+  leave it NULL) and PrismD curves the palettes instead, which reaches
+  256-colour screens only. The ZZ9000 driver uses the firmware's output
+  gamma (`REG_ZZ_GAMMA`) on BlitterStudio firmware that reports the boot
+  gamma (config key 40, newer than 2.9.1).
 * **State:** `saveState`/`restoreState` snapshot whatever another RTG
   system left on the card, so `PrismTest` can borrow a board from a
   running Picasso96 and hand it back.

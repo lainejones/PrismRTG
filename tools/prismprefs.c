@@ -1280,7 +1280,7 @@ static void event_loop(struct Gui *g)
                 case GAD_GAMMA:
                     g->prefs.gamma = code < sizeof(gammaValues) ? gammaValues[code] : 10;
                     set_status(g, g->prefs.gamma == 10 ? S(ID_PALETTES_LOADED_AS_THEY_ARE, "Palettes loaded as they are")
-                                  : S(ID_256_COLOUR_SCREENS_PALETTES_THROUGH_THIS, "256-colour screens' palettes through this curve (restart PrismD)"));
+                                  : S(ID_256_COLOUR_SCREENS_PALETTES_THROUGH_THIS, "256-colour palettes, or a ZZ9000's whole picture, curved (restart PrismD)"));
                     break;
                 case GAD_POWER: {
                     LONG m = ((struct StringInfo *)gad->SpecialInfo)->LongInt;

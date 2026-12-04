@@ -600,7 +600,9 @@ Oversized screens
 Gamma
   "Gamma" in PrismPrefs (GAMMA=1.4 in the prefs file): the palette's
   curve for 256-colour screens and the Test picture. Deeper screens are
-  not touched (their colours are in the pixels, not the DAC).
+  not touched (their colours are in the pixels, not the DAC). On a ZZ9000
+  with BlitterStudio firmware newer than 2.9.1 the board curves its
+  whole picture at every depth while a PrismRTG screen is shown.
 
 Your own sizes
   The mode list ends with four "custom" entries: pick one, type a width

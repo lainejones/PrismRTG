@@ -24,7 +24,7 @@ ID_256_COLOUR_PALETTES_LOADED_RED_FIRST_NOR (7//)
 256-colour palettes loaded red first (normal)
 ;
 ID_256_COLOUR_SCREENS_PALETTES_THROUGH_THIS (8//)
-256-colour screens' palettes through this curve (restart PrismD)
+256-colour palettes, or a ZZ9000's whole picture, curved (restart PrismD)
 ;
 ID_2_0 (9//)
 2.0

@@ -456,7 +456,10 @@ picks one for PrismRTG's tools alone. There are no translations yet:
   to 2.5): every palette a board is given goes through the curve, so
   256-colour screens and the Test picture brighten (above 1.0) or darken
   (below) in the midtones. The DAC is where it applies: 16-bit and deeper
-  screens carry their colours in the pixels and are not touched.
+  screens carry their colours in the pixels and are not touched. A ZZ9000
+  with BlitterStudio firmware newer than 2.9.1 applies the curve to its
+  whole picture instead, at every depth, while a PrismRTG screen is shown;
+  the Amiga's own video keeps the gamma the firmware had (ZZ9000.CFG's).
 * **Your own sizes** (the four "custom" entries in PrismPrefs' mode list,
   `CUSTOM1=1152x864` .. `CUSTOM4=` in the prefs file): pick one, give it a
   width (a multiple of 8) and a height, Set size, and Test shows it at
