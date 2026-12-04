@@ -17,7 +17,7 @@ mkdir -p $OUT
 
 # Fixtures include driver sources directly and define the library bases
 # themselves, so nothing is opened beyond what vamos provides.
-UNIT_FLAGS="-O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -m68020-60 -noixemul \
+UNIT_FLAGS="-O2 -flto -m68020-60 -noixemul \
  -Wall -Wextra -Wno-pointer-sign -Wno-missing-field-initializers -Wno-unused-parameter \
  -Wno-sign-compare -Isrc -Isrc/p96sdk"
 GUEST_FLAGS="-O2 -m68020-60 -noixemul -Wall -Wno-pointer-sign -Isrc -Isrc/p96sdk"

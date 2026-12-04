@@ -315,7 +315,9 @@ BOOL area_check(const WORD *v, const UBYTE *f, WORD n, WORD *box)
 }
 
 /* The mask of a table area_check() passed: rows of bpr bytes (a multiple
- * of 4), its first bit at (ox, oy). */
+ * of 4), its first bit at (ox, oy). Not inlined: inlined into h_AreaEnd
+ * by -flto, it drew area fills 4% slower. */
+__attribute__((noinline))
 void area_mask(UBYTE *buf, WORD bpr, WORD rows, const WORD *v, const UBYTE *f, WORD n,
                WORD ox, WORD oy, BOOL clearOutline)
 {

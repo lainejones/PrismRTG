@@ -24,11 +24,10 @@
 export PATH := /opt/amiga/bin:$(PATH)
 
 CC     = m68k-amigaos-gcc
+# -flto: inlining across source files, and unreferenced functions left out
 # -fno-tree-loop-distribute-patterns: no loops turned into calls to libnix's slow memset/memcpy
-CFLAGS = -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall \
+CFLAGS = -DPRISM_DEBUG -O2 -flto -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall \
          -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk
-# PrismD and the driver modules: leave out functions nothing calls (debug helpers etc.)
-GC     = -ffunction-sections -fdata-sections -Wl,--gc-sections
 export CC CFLAGS
 
 # PrismUpdate needs the AmiSSL SDK headers (the include/ directory of
@@ -87,7 +86,7 @@ endif
 PRISMD_SRC = src/prismd.c src/prefs.c src/bitmap.c src/present.c src/render.c src/gels.c \
              src/selftest.c src/pointer.c src/cgx.c src/cgxvideo.c src/p96.c src/stubs.S src/p2c.S \
              src/boardops.c src/driver_loader.c src/arexx.c src/area.c
-$(eval $(call prog,PrismD,$(PRISMD_SRC),$(GC),-lm))
+$(eval $(call prog,PrismD,$(PRISMD_SRC),,-lm))
 $(eval $(call prog,PrismScreen,tools/prismscreen.c tools/m8tests.c))
 $(eval $(call prog,PrismMouse,tools/prismmouse.c))
 $(eval $(call prog,PrismBench,tools/prismbench.c,,-lm))

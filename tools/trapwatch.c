@@ -21,12 +21,15 @@
 #include <stdio.h>
 #include <string.h>
 
-ULONG trapNum, trapPC, trapRegs[15], trapUSP;
-UWORD trapSR, trapFmt;
+/* Referenced from the asm below, which LTO cannot see into. */
+#define ASM_VISIBLE __attribute__((externally_visible))
+
+ASM_VISIBLE ULONG trapNum, trapPC, trapRegs[15], trapUSP;
+ASM_VISIBLE UWORD trapSR, trapFmt;
 struct Task *trapTask, *watcher;
 
 void trap_entry(void);
-void park(void);
+ASM_VISIBLE void park(void);
 
 /* Supervisor mode. Stack: trap number (long), then the exception frame:
  * SR (word), PC (long), format/vector (word), ... The frame is thrown away
