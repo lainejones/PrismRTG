@@ -196,6 +196,15 @@ struct PrismBoard {
      * from (a VGA line compare restarts at 0 - PrismD then moves the front
      * screen there and asks again, or composes the drag). Lock held. */
     BOOL (*setSplit)(struct PrismBoard *b, ULONG top, ULONG bottom, UWORD line);
+
+    /* Output gamma at scan-out, for every depth (optional, for GAMMA=):
+     * hundredths, 100 = a straight line. TRUE = the board takes it and
+     * applies it while it shows a PrismRTG screen, and PrismD loads palettes
+     * without its own curve; FALSE = it can't, and PrismD curves the
+     * palettes as it does without the hook. Called once per board when
+     * GAMMA= is not 1.0, after the first setMode, lock not held. setSwitch
+     * FALSE gives the Amiga's video back the gamma the board had. */
+    BOOL (*setGamma)(struct PrismBoard *b, UWORD hundredths);
 #ifdef PRISM_ABI_PROBE
     /* test only (the ABI-freeze check): what a later PrismD might add */
     ULONG futureCount;

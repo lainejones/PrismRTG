@@ -29,6 +29,7 @@ struct PrismCard {
     struct PrismBoard *b;               /* the driver's hooks, VRAM, limits  */
     UBYTE textBad;                      /* bit n: blitter text wrong at n bytes/pixel */
     UBYTE index;                        /* 0 or 1: its place in cards[]      */
+    UBYTE hwGamma;                      /* the board applies GAMMA= itself   */
 };
 extern struct PrismCard cards[MAX_CARDS];
 

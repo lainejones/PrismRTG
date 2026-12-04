@@ -53,6 +53,8 @@ extern struct ExpansionBase *ExpansionBase;
 #define REG_FW_CAPS     0xe6
 #define REG_CFG_KEY     0xe8          /* ZZ9000.CFG query (firmware 2.3+)    */
 #define REG_CFG_PRESENT 0xea
+#define REG_GAMMA       0x64          /* output gamma in hundredths          */
+#define CFG_KEY_GAMMA_BOOT 40         /* the gamma an Amiga reset restores   */
 #define REG_CX_DATA_HI  0x1000
 #define REG_CX_DATA_LO  0x1002
 #define REG_CX_OP       0x1004
@@ -177,6 +179,8 @@ struct ZZPriv {
     BOOL  capture;         /* the monitor shows the Amiga's own video    */
     struct ZZCustom custom;
     UBYTE saved[GD_CLUT1]; /* mailbox header, while the card is borrowed */
+    UWORD gammaWant;       /* GAMMA= in hundredths while RTG shows, 0 = none */
+    UWORD gammaBoot;       /* the firmware's own, for the Amiga's video  */
 };
 
 static struct ZZPriv zzpriv;
@@ -1066,6 +1070,9 @@ static void zz_SetPalette(struct PrismBoard *b, UWORD first, UWORD count,
     }
 }
 
+/* GAMMA= goes to the firmware's output gamma while a PrismRTG screen is
+ * on the monitor; the Amiga's own video gets back the firmware's boot
+ * gamma (ZZ9000.CFG's) */
 static void zz_SetSwitch(struct PrismBoard *b, BOOL rtg)
 {
     struct ZZPriv *p = b->priv;
@@ -1075,8 +1082,39 @@ static void zz_SetSwitch(struct PrismBoard *b, BOOL rtg)
         p->capture = FALSE;
         zz_apply(b);
         zz_pan(b);
-    } else
+        if (p->gammaWant)
+            W16(b, REG_GAMMA, p->gammaWant);
+    } else {
         zz_show_native(b);
+        if (p->gammaWant)
+            W16(b, REG_GAMMA, p->gammaBoot);
+    }
+}
+
+/* Output gamma: a LUT after the firmware's pixel unpack curves every pixel
+ * at scan-out, at every depth, with the curve Prism uses for palettes (out
+ * = in ^ (1 / gamma)). Prism uses it only on firmware that answers config
+ * key 40, the boot gamma: that firmware also puts the boot gamma back at
+ * every Amiga reset, so a reboot with a PrismRTG screen up does not leave
+ * Prism's curve behind for the next start to take as the card's own. An
+ * older firmware (or a bitstream without the LUT stage) has no key 40, and
+ * PrismD curves the palettes itself. */
+static BOOL zz_SetGamma(struct PrismBoard *b, UWORD hundredths)
+{
+    struct ZZPriv *p = b->priv;
+    UWORD boot;
+
+    Forbid();                            /* the key register is shared */
+    W16(b, REG_CFG_KEY, CFG_KEY_GAMMA_BOOT);
+    boot = R16(b, REG_CFG_KEY);
+    if (!R16(b, REG_CFG_PRESENT))
+        boot = 0;
+    Permit();
+    if (!boot)
+        return FALSE;
+    p->gammaBoot = boot;
+    p->gammaWant = hundredths;
+    return TRUE;                         /* applied at the next setSwitch(TRUE) */
 }
 
 static void zz_WaitVBlank(struct PrismBoard *b)
@@ -1187,6 +1225,7 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     b->overlayOff      = zz_OverlayOff;
     if (fw >= 0x0207)                     /* DPMS: the monitor sleeps (else PrismD shows black) */
         b->setPower    = zz_SetPower;
+    b->setGamma        = zz_SetGamma;     /* refused without the firmware's LUT */
     b->cursorW         = ZZ_CURSOR_W;     /* a bigger pointer goes to the software one */
     b->cursorH         = ZZ_CURSOR_H;
     b->setSwitch       = zz_SetSwitch;

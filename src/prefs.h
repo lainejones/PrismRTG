@@ -30,7 +30,9 @@
  *   GAMMA=1.4                   (0.5 to 2.5, 1.0 = off: the curve the board's
  *                                palette is loaded through; 256-colour
  *                                screens and the Test picture, since the
- *                                DAC is where it applies)
+ *                                DAC is where it applies. A board with
+ *                                setGamma - the ZZ9000 on firmware after 2.9.1 -
+ *                                curves every depth at scan-out instead)
  *   MIRRORCHIPSET=ON|OFF        (a chipset screen in front - one promotion left
  *                                alone - shown on the primary board as a copy)
  *   POWERSAVE=10                (minutes without a key or mouse event before the

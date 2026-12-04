@@ -937,20 +937,25 @@ static void ps_record(struct PScreen *ps, ULONG n, ULONG r, ULONG g, ULONG b)
 /* Copy a screen's colours to the card. Caller holds the lock. */
 /* GAMMA=: the curve every palette goes to a board through. lut[v] is v
  * raised to 1/gamma (gamma above 1 brightens the midtones), computed once
- * from the prefs (libm's pow, software floating point: once at start). */
+ * from the prefs (libm's pow, software floating point: once at start).
+ * A board with setGamma applies the same curve at scan-out instead, to
+ * every depth, and gets its palettes as they are (init_card). */
 static UBYTE gammaLut[256];
+
+static BOOL gamma_on(void)
+{
+    return prefs.gamma != 10 && prefs.gamma >= 5 && prefs.gamma <= 25;
+}
 
 static void gamma_init(void)
 {
     ULONG i;
     for (i = 0; i < 256; i++)
         gammaLut[i] = i;
-    if (prefs.gamma == 10 || prefs.gamma < 5 || prefs.gamma > 25)
+    if (!gamma_on())
         return;
     for (i = 1; i < 255; i++)
         gammaLut[i] = (UBYTE)(255.0 * pow(i / 255.0, 10.0 / prefs.gamma) + 0.5);
-    printf("PrismD: gamma %u.%u: palettes through a curve (128 -> %u)\n", prefs.gamma / 10, prefs.gamma % 10,
-           gammaLut[128]);
 }
 
 /* a board's palette, through the gamma curve */
@@ -959,6 +964,10 @@ static void board_palette(struct PrismCard *c, UWORD first, UWORD count, const U
     static UBYTE out[256 * 3];
     ULONG i;
     if (count > 256) count = 256;
+    if (c->hwGamma) {
+        c->b->setPalette(c->b, first, count, rgb);
+        return;
+    }
     for (i = 0; i < (ULONG)count * 3; i++)
         out[i] = gammaLut[rgb[i]];
     c->b->setPalette(c->b, first, count, out);
@@ -3351,6 +3360,16 @@ static BOOL init_card(UBYTE k)
         return FALSE;
     }
     if (prefs.blitter && B->modeReady) B->modeReady(B);
+    cards[k].hwGamma = FALSE;
+    if (gamma_on()) {
+        if (B->setGamma && B->setGamma(B, (UWORD)prefs.gamma * 10)) {
+            cards[k].hwGamma = TRUE;
+            printf("PrismD: %s: gamma %u.%u at scan-out, every depth\n", B->name,
+                   prefs.gamma / 10, prefs.gamma % 10);
+        } else
+            printf("PrismD: %s: gamma %u.%u: palettes through a curve (128 -> %u)\n", B->name,
+                   prefs.gamma / 10, prefs.gamma % 10, gammaLut[128]);
+    }
     selftest_text(&cards[k]);
     /* the board shows the first mode for a moment before the switch goes
      * back to the Amiga: Amiberry 8.4's ZZ9000 corrupts its heap and dies
