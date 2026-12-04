@@ -107,6 +107,9 @@ extern struct ExpansionBase *ExpansionBase;
 #define GFXDATA_OFFSET  0x3200000     /* Z3 mailbox, from the board base     */
 #define TEMPLATE_OFFSET 0x3210000     /* Z3 staging area (templates, cursor) */
 #define TEMPLATE_MAX    0x10000
+#define STAGE_MAX_2_9   0x100000      /* the template scratch from 2.9.0 (memorymap.h) */
+#define OP_P2C          7             /* planar to 8-bit chunky              */
+#define OP_P2D          8             /* planar to direct colour, via a table */
 
 /* firmware colour modes */
 #define CM_8BIT     0
@@ -181,6 +184,7 @@ struct ZZPriv {
     UBYTE saved[GD_CLUT1]; /* mailbox header, while the card is borrowed */
     UWORD gammaWant;       /* GAMMA= in hundredths while RTG shows, 0 = none */
     UWORD gammaBoot;       /* the firmware's own, for the Amiga's video  */
+    ULONG stageMax;        /* bytes of planar staging at TEMPLATE_OFFSET */
 };
 
 static struct ZZPriv zzpriv;
@@ -476,8 +480,84 @@ static enum PrismResult zz_rop(struct PrismBoard *b,const struct PrismSurface *s
     GD8(p, GD_MINTERM, MINTERM_SRC);   /* the field stays as written: plain copies after */
     return PR_DONE;
 }
+/* Planar blits (icons, gadget imagery, planar games), Zorro III: the
+ * planes of the source rectangle are staged in the template scratch
+ * after a 256-entry pixel table, and P2D builds the 16/32-bit pixels on
+ * the card's ARM, as ZZ9000.card's
+ * BlitPlanar2Chunky/BlitPlanar2Direct do: only the planar bytes cross the
+ * bus, not every converted pixel. Plain copies only (minterm 0xCx, all
+ * planes), as the Z3660 driver (whose firmware shares these ops) does.
+ * Row sizes follow ZZ9000.card: P2C rows carry two bytes of padding (the
+ * firmware's source wrap check fires at the end of an exact row), P2D rows
+ * are exact. A table entry is a pixel as it lies in VRAM: B,G,R,0 at 32
+ * bits, the 16-bit pixel in the entry's first two bytes. Staging stays
+ * under Forbid() like every mailbox user; a blit bigger than the scratch
+ * goes to the CPU. */
+static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar *src,
+                                  const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                  UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mt, UBYTE mask)
+{
+    struct ZZPriv *p = b->priv;
+    const struct BitMap *bm = src->bitmap;
+    BOOL p2c = d->bpp == 1;
+    ULONG line = p2c ? ((ULONG)w >> 3) + 2 : (((ULONG)sx & 7) + w + 7) >> 3;
+    ULONG plane = line * h, table = p2c ? 0 : 256 * 4;
+    volatile UBYTE *o = b->regs + TEMPLATE_OFFSET;
+    UBYTE layers = 0xff, i;
+    ULONG n;
+    UWORD r;
+
+    /* 8-bit stays on the CPU: PrismD's p2c (p2c.S) beat staging + P2C,
+     * 991 against 530 64x32 blits a second on the A4000 (2026-12-04) */
+    if (p2c || !zz_surface(b, d) || (mt & 0xf0) != 0xc0 || mask != 0xff || d->pitch / 4 > 65535 ||
+        (d->bpp == 2 && !src->pens16) || w > 32767 || h > 32767 || line > 65535 ||
+        table + plane * bm->Depth > p->stageMax)
+        return PR_DECLINED;
+    Forbid();
+    for (n = 0; table && n < 256; n++, o += 4) {
+        ULONG c = src->colours ? src->colours[n] : n * 0x010101UL;
+        *(volatile ULONG *)o = d->bpp == 2 ? (ULONG)src->pens16[n] << 16 :
+            (c & 0xff) << 24 | ((c >> 8) & 0xff) << 16 | ((c >> 16) & 0xff) << 8;
+    }
+    for (i = 0; i < bm->Depth; i++) {
+        const UBYTE *s = (const UBYTE *)bm->Planes[i];
+        if (s == (const UBYTE *)-1) {          /* all ones */
+            for (n = 0; n < plane; n++)
+                *o++ = 0xff;
+            continue;
+        }
+        if (!s) {                              /* no plane: left out */
+            layers &= ~(1 << i);
+            o += plane;
+            continue;
+        }
+        for (s += (ULONG)sy * bm->BytesPerRow + (sx >> 3), r = 0; r < h; r++, s += bm->BytesPerRow) {
+            for (n = 0; n + 4 <= line; n += 4, o += 4)
+                *(volatile ULONG *)o = *(const ULONG *)(s + n);
+            for (; n < line; n++)
+                *o++ = s[n];
+        }
+    }
+    /* every field the op reads, every time (the firmware swaps them in place) */
+    GD32(p, GD_OFFSET0, d->offset);
+    GD32(p, GD_OFFSET1, TEMPLATE_OFFSET - VRAM_OFFSET);
+    GD32(p, GD_PITCH0, PAIR(d->pitch >> 2, line));
+    GD32(p, GD_X0, PAIR(sx & 7, dx));
+    GD16(p, GD_X2, w);
+    GD32(p, GD_Y0, PAIR(0, dy));
+    GD16(p, GD_Y2, h);
+    GD32(p, GD_USER0, PAIR(layers, bm->Depth));
+    GD32(p, GD_RGB0, d->bpp == 2 ? 0xffff : 0xffffffffUL);
+    GD8(p, GD_U8USER0, zz_cm(d->bpp));
+    GD8(p, GD_MASK, 0xff);
+    GD8(p, GD_MINTERM, MINTERM_SRC);
+    W16(b, REG_DMA_OP, p2c ? OP_P2C : OP_P2D);
+    Permit();
+    return PR_DONE;
+}
+
 static const struct PrismOps zz_ops={.fill=zz_fill,.copy=zz_copy,
-    .expand=zz_expand,.line=zz_line,.rop=zz_rop};
+    .expand=zz_expand,.line=zz_line,.rop=zz_rop,.planar=zz_planar};
 
 /* ---- hardware cursor (Zorro III) ------------------------------------
  * The firmware cursor is 32x48 pixels; the image Prism hands over is 64x64
@@ -1193,6 +1273,9 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
         return FALSE;            /* bad bus or firmware older than 2.0 */
     if (p->z3 && fw >= FW_CAPTURE_HEAP)
         b->vramSize = GFXDATA_OFFSET - VRAM_OFFSET;
+    /* 2.9.0 reserves 1 MB of template scratch there; before, only what the
+     * text templates have always used is known to be free */
+    p->stageMax = fw >= FW_CAPTURE_HEAP ? STAGE_MAX_2_9 : TEMPLATE_MAX;
 
     /* Where the pan has to point to show native video (as ZZ9000.card
      * 2.13 does it): the centred 1080p profiles, and 800x600 on firmware
