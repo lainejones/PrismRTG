@@ -59,6 +59,8 @@ extern struct ExpansionBase *ExpansionBase;
 #define CAPTURE_OFFSET  0xe00000      /* native video capture buffer         */
 #define CAPTURE_OFF_OLD 0xdff2f8      /* ... the older "tuned" origin        */
 #define VRAM_LIMIT      0xdf0000      /* Prism's bitmaps stay below both     */
+                                      /* (firmware before 2.9.0)             */
+#define FW_CAPTURE_HEAP 0x0209        /* firmware 2.9.0: capture in its heap */
 
 /* capture output modes (ZZ9000.CFG videocap_mode) */
 #define VMODE_800x600   1
@@ -811,10 +813,13 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     b->configDev = cd;
     b->regs      = (volatile UBYTE *)cd->cd_BoardAddr;
     b->vram      = (UBYTE *)cd->cd_BoardAddr + VRAM_OFFSET;
-    /* The native-video capture lands in card memory at CAPTURE_OFFSET (the
-     * stock driver hands P96 everything up to the SDK heap and trusts it
-     * to fill from the bottom). Prism pages bitmaps anywhere in its VRAM,
-     * so it simply stops short of the capture buffer: 13.9 MB. */
+    /* Firmware before 2.9.0 captures native video into card memory at
+     * CAPTURE_OFFSET, inside the range the stock driver hands to P96 (it
+     * trusts P96 to fill from the bottom). Prism pages bitmaps anywhere in
+     * its VRAM, so there it stops short of the capture buffer: 13.9 MB.
+     * From 2.9.0 the firmware keeps the capture in its own heap above the
+     * GFXData mailbox and no longer uses the capture pan as an address, so
+     * everything below the mailbox is VRAM: 49.9 MB. */
     b->vramSize  = p->z3 ? VRAM_LIMIT : cd->cd_BoardSize - 0x40000;
     if (b->vramSize > VRAM_LIMIT)
         b->vramSize = VRAM_LIMIT;
@@ -829,6 +834,8 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     fw = R16(b, REG_FW_VERSION);
     if (fw == 0 || fw == 0xffff || fw < 0x0200)
         return FALSE;            /* bad bus or firmware older than 2.0 */
+    if (p->z3 && fw >= FW_CAPTURE_HEAP)
+        b->vramSize = GFXDATA_OFFSET - VRAM_OFFSET;
 
     /* Where the pan has to point to show native video (as ZZ9000.card
      * 2.13 does it): the centred 1080p profiles, and 800x600 on firmware
