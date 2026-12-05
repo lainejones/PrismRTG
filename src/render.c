@@ -3265,17 +3265,22 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
                         CopyMem(wA + (at - first), drow + at, (ULONG)cur[k * 2 + 1] * 2);
                     }
                 } else {
-                    UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp;
+                    /* true colour: the span's pixels made in fast RAM, then
+                     * each run copied out whole - pf_put straight into the
+                     * board was a bus cycle per byte (32-bit masked blits
+                     * half the speed of 16-bit on the ZZ9000, 2026-12-04).
+                     * rowW is rgbRow: made in place, never ahead of the read */
+                    UBYTE *drow = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp, *wp = rowW;
+                    const ULONG *c = rgbRow;
+                    WORD n;
                     surf_rgb(&b->src, sx + first, sy + y, span, rgbRow,
                              b->src.rgbTab ? b->src.rgbTab : d.rgbTab);
+                    for (n = span; n; n--, wp += d.bpp)
+                        pf_put(d.fmt, *c++, wp);
                     for (k = 0; k < nr; k++) {
-                        WORD at = lo + cur[k * 2], n = cur[k * 2 + 1];
-                        const ULONG *c = rgbRow + (at - first);
-                        UBYTE *dp = drow + (ULONG)at * d.bpp;
-                        while (n--) {
-                            pf_put(d.fmt, *c++, dp);
-                            dp += d.bpp;
-                        }
+                        WORD at = lo + cur[k * 2];
+                        CopyMem(rowW + (ULONG)(at - first) * d.bpp, drow + (ULONG)at * d.bpp,
+                                (ULONG)cur[k * 2 + 1] * d.bpp);
                     }
                 }
             }
@@ -3322,9 +3327,20 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
                     rgbRow[x] = pen_rgb(ptab, rowA[x] ^ planes);
             } else
                 surf_rgb(&b->src, sx, sy + y, w, rgbRow, ptab);
-            for (x = 0; x < w; x++, dp += d.bpp)
-                if (rowC[x])
-                    pf_put(d.fmt, rgbRow[x] ^ inv, dp);
+            /* made in fast RAM (rowW is rgbRow, in place), then the set
+             * stretches copied out whole, as the copy above */
+            {
+                UBYTE *wp = rowW;
+                for (x = 0; x < w; x++, wp += d.bpp)
+                    pf_put(d.fmt, rgbRow[x] ^ inv, wp);
+            }
+            for (x = 0; x < w; ) {
+                WORD x0;
+                if (!rowC[x]) { x++; continue; }
+                for (x0 = x; x < w && rowC[x]; x++)
+                    ;
+                CopyMem(rowW + (ULONG)x0 * d.bpp, dp + (ULONG)x0 * d.bpp, (ULONG)(x - x0) * d.bpp);
+            }
         } else {
             surf_read(&b->src, sx, sy + y, w, rowA);
             surf_read(&d, bx0, by0 + y, w, rowB);
