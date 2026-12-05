@@ -612,6 +612,21 @@ static void s3_ApplyStart(struct PrismBoard *b, ULONG off)
     wcrt(b, 0x0d, a & 0xff);
 }
 
+/* The graphics controller as every mode has it: CPU writes go to memory
+ * as they are (no set/reset, rotate or logic op, write mode 0, every bit) */
+static void s3_graphics(struct PrismBoard *b)
+{
+    wgrc(b, 0x00, 0x00);
+    wgrc(b, 0x01, 0x00);
+    wgrc(b, 0x02, 0x00);
+    wgrc(b, 0x03, 0x00);
+    wgrc(b, 0x04, 0x00);
+    wgrc(b, 0x05, 0x40);                          /* 256-colour shift     */
+    wgrc(b, 0x06, 0x01);                          /* graphics             */
+    wgrc(b, 0x07, 0x0f);
+    wgrc(b, 0x08, 0xff);
+}
+
 static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
 {
     struct S3Priv *p = b->priv;
@@ -741,15 +756,7 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
         }
     }
 
-    wgrc(b, 0x00, 0x00);
-    wgrc(b, 0x01, 0x00);
-    wgrc(b, 0x02, 0x00);
-    wgrc(b, 0x03, 0x00);
-    wgrc(b, 0x04, 0x00);
-    wgrc(b, 0x05, 0x40);                          /* 256-colour shift     */
-    wgrc(b, 0x06, 0x01);                          /* graphics             */
-    wgrc(b, 0x07, 0x0f);
-    wgrc(b, 0x08, 0xff);
+    s3_graphics(b);
 
     for (i = 0; i < 16; i++)
         wattr(b, i, i);
@@ -1217,7 +1224,13 @@ static BOOL s3_probe(struct PrismBoard *b)
         goto fail;
     }
     s3_wake(b);
+    /* CPU writes as a mode set leaves them: all four planes, chain-4, and
+     * the graphics controller out of the way. Without a BIOS these are
+     * what the chip came up with (a ViRGE/DX: map mask 0, write mode 3),
+     * the size test's writes did not land, and 2 MB were found as 1 MB. */
+    wseq(b, 0x02, 0x0f);
     wseq(b, 0x04, 0x0e);
+    s3_graphics(b);
     b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
 
     /* pixels in PC byte order (§3.4) */
