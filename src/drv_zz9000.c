@@ -547,7 +547,10 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
     GD32(p, GD_Y0, PAIR(0, dy));
     GD16(p, GD_Y2, h);
     GD32(p, GD_USER0, PAIR(layers, bm->Depth));
-    GD32(p, GD_RGB0, d->bpp == 2 ? 0xffff : 0xffffffffUL);
+    /* the colour mask: all ones at every depth. The firmware's plain copy
+     * never looks at it, but Amiberry's ZZ9000 masks with it read as a
+     * little-endian long, so 0xffff kept no 16-bit pixel bits at all */
+    GD32(p, GD_RGB0, 0xffffffffUL);
     GD8(p, GD_U8USER0, zz_cm(d->bpp));
     GD8(p, GD_MASK, 0xff);
     GD8(p, GD_MINTERM, MINTERM_SRC);
