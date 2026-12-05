@@ -590,7 +590,10 @@ noted in every commit. With thanks to:
   driver and found its `SetPanning` / `BitMapExtra` bug (#5), and made
   Amiberry's RTG hardware pointer the default (8.4.0) so PrismRTG shows a
   pointer there ([amiberry#2388](https://github.com/BlitterStudio/amiberry/pull/2388)),
-  and fixed the 32-bit write-back ([amiberry#2392](https://github.com/BlitterStudio/amiberry/issues/2392)).
+  and fixed the 32-bit write-back ([amiberry#2392](https://github.com/BlitterStudio/amiberry/issues/2392));
+  for the ZZ9000, all of the card's memory on firmware 2.9.0+ (#54), custom
+  sizes and refresh rates through the firmware's modelines (#55) and
+  `GAMMA=` at every depth (#56).
 * **polluks** and **yelworC** - the first test on a MiSTer FPGA (#2); **halle-saale** - passing on yelworC's PrismCheck report from it.
 * **HANSolo-0007** - the first real card through the P96 adapter, an Apollo
   Vampire, with PrismCheck reports and the findings behind beta 5's
@@ -622,8 +625,9 @@ noted in every commit. With thanks to:
   `ScrollRaster()` damage in simple-refresh windows (#44), the backfill hook
   `ScrollRasterBF()` left out (#46) and the missing pointer on Amiberry's
   ZZ9000 (#45); fixed PrismBench with a big system font (#48, #50); and
-  measured PrismRTG against P96, which led to the faster layer locks and
-  `AreaEnd()` (#49).
+  measured PrismRTG against P96, which led to the faster layer locks,
+  `AreaEnd()` and masked blits (#49); and made the boot flag file movable or
+  off with `BOOTFLAG=` (#51).
 * **Individual Computers**, **Alexander Kneer**, **Tobias Abt** and **Thomas
   Richter** - the P96 driver development headers in `src/p96sdk` (CC-BY),
   which the P96 card-driver adapter is built with.

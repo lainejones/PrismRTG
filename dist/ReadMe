@@ -48,6 +48,25 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 3
+  Icons and other images drawn through a mask are faster: the mask is
+  read once, a row at a time, and wide stretches go to the board's own
+  planar blit. On 24- and 32-bit screens the rows are built in fast RAM
+  and copied out whole.
+  ZZ9000: planar images (icons, most of Workbench) are turned into 16- and
+  32-bit pixels on the card instead of on the 68k, about twice as fast on
+  an A4000. Firmware newer than 2.9.1 also takes the mask with the image,
+  for masked images in one call.
+  ZZ9000 with BlitterStudio firmware 2.8.0 or later: your own sizes and
+  refresh rates from PrismPrefs work (custom modelines). With firmware
+  2.9.0 or later PrismRTG uses all 49.9 MB of the card's memory (13.9 MB
+  before). With firmware newer than 2.9.1 Gamma reaches 16- and 32-bit
+  screens too. Thanks to midwan for all three.
+  Boot failsafe: BOOTFLAG= in Prism.prefs moves the flag file, or turns
+  it off with BOOTFLAG=OFF, for a read-only boot volume; "Boot failsafe"
+  on PrismPrefs' Other page does the same. A BOOTFLAG= volume that is not
+  there no longer stops the boot with a requester. Thanks to codewiz.
+
 New in 1.5 beta 2
   Filled shapes (AreaEnd: polygons and ellipses) are faster: PrismD makes
   the shape's mask with the CPU instead of leaving it to the ROM and the
