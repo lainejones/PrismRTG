@@ -1153,6 +1153,36 @@ static ULONG s3_MemSize(struct PrismBoard *b, ULONG limit)
     return size;
 }
 
+/* A ViRGE's memory size (CR36 bits 7-5: 000 4 MB, 100 2 MB) comes from
+ * straps, and 4 MB need pin 50 as RAS1 for the second bank (SRA bit 6,
+ * power-on 0; ViRGE data book §7, §17 SRA, §18 CR36). With no BIOS run a
+ * 4 MB ViRGE/DX came up with CR36 FE and SRA 00, and only its first 2 MB
+ * answered. So: 4 MB with RAS1, else 2 MB with pin 50 as it was, else the
+ * straps as they came; the memory test says which holds. The /DX then
+ * gets its one DRAM mode, 1-cycle EDO (CR36 bits 3-2 = 00; 10 and 11 are
+ * reserved there, DX data book §4). */
+static ULONG virge_MemSize(struct PrismBoard *b, ULONG limit)
+{
+    struct S3Priv *p = b->priv;
+    UBYTE cr36 = rcrt(b, 0x36), sra = rseq(b, 0x0a);
+    ULONG size;
+
+    wcrt(b, 0x36, cr36 & 0x1f);
+    wseq(b, 0x0a, sra | 0x40);
+    if ((size = s3_MemSize(b, limit)) < 0x400000) {
+        wseq(b, 0x0a, sra & ~0x40);
+        wcrt(b, 0x36, (cr36 & 0x1f) | 0x80);
+        if ((size = s3_MemSize(b, limit)) < 0x200000) {
+            wseq(b, 0x0a, sra);
+            wcrt(b, 0x36, cr36);
+            size = s3_MemSize(b, limit);
+        }
+    }
+    if (p->chip == CHIP_VIRGE_DX)
+        mcrt(b, 0x36, 0x0c, 0x00);
+    return size;
+}
+
 static BOOL s3_probe(struct PrismBoard *b)
 {
     static const struct { UWORD device; UBYTE chip, id0, id1; const char *name; } chips[] = {
@@ -1231,7 +1261,10 @@ static BOOL s3_probe(struct PrismBoard *b)
     wseq(b, 0x02, 0x0f);
     wseq(b, 0x04, 0x0e);
     s3_graphics(b);
-    b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
+    if (p->chip == CHIP_TRIO64)
+        b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
+    else
+        b->vramSize = virge_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
 
     /* pixels in PC byte order (§3.4) */
     b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);
