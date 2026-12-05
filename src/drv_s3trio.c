@@ -517,7 +517,19 @@ static BOOL s3_CheckMode(struct PrismBoard *b, struct PrismMode *m)
 }
 
 /* §3.3, §3.4: the VGA CRTC with the S3 overflow bits in CR5D / CR5E.
- * Horizontal values are in 8-pixel cells, times `hmul`; vertical in lines. */
+ * Horizontal values are in 8-pixel cells, times `hmul`; vertical in lines.
+ *
+ * The blank ends are the low 6 (horizontal, CR3 and CR5 bit 7) and 8
+ * (vertical, CR16) bits of the count where blanking stops, and the chip
+ * stops at the first count after the start that matches them. It never
+ * matches on a line's or frame's last count (X.org's vgaHW.c calls such
+ * cores "KGA"): an end there is missed and the blank runs on into the next
+ * line or frame. A ViRGE/DX lost x < 288 and y < 12 of 640x480 like that.
+ * So both blanks end one count before the total, and the horizontal one
+ * at most 63 cells after its start, where the 6-bit match still finds it;
+ * a wider blanking interval keeps its tail as border. CR5D bit 3, "End
+ * Horizontal Blank bit 6" in the ViRGE data book (§18), is not that on a
+ * ViRGE/DX: set, the blank ran on to the next match. */
 static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmul, ULONG pitch8)
 {
     UWORD ht, hd, hs, he, hbs, hbe, fifo, vt, vd, vs, ve, vbs, vbe;
@@ -525,13 +537,17 @@ static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmu
 
     ht  = t->ht / 8 * hmul - 5;       hd  = t->w / 8 * hmul - 1;
     hs  = t->hss / 8 * hmul;          he  = t->hse / 8 * hmul;
-    hbs = hd + 1;                     hbe = t->ht / 8 * hmul - 1;
+    hbs = hd + 1;                     hbe = t->ht / 8 * hmul - 2;
     fifo = (ht + hs + 1) / 2;         /* where the display FIFO starts fetching */
     if (fifo <= hs)
         fifo = hs + 1;
     vt  = t->vt - 2;                  vd  = (t->dbl ? t->h * 2 : t->h) - 1;
     vs  = t->vss;                     ve  = t->vse;
-    vbs = vd + 1;                     vbe = t->vt - 1;
+    vbs = vd + 1;                     vbe = t->vt - 2;
+    if (hbe - hbs > 63)
+        hbe = hbs + 63;
+    if (vbe - vbs > 127)              /* in reach of a 7-bit CR16 too  */
+        vbe = vbs + 127;
 
     mcrt(b, 0x11, 0x80, 0x00);                    /* unprotect CR0-7      */
     wcrt(b, 0x00, ht);
@@ -564,12 +580,10 @@ static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmu
     wcrt(b, 0x3c, (ht + 5) / 2);                  /* interlace retrace (unused) */
     wcrt(b, 0x42, 0x00);                          /* not interlaced       */
     /* CR5D: bit 8 of total, display end, blank start, sync start and the
-     * FIFO position; a blank longer than 64 cells and a sync longer than
-     * 32 (their end fields are 6 and 5 bits) */
+     * FIFO position; a sync longer than 32 cells (its end field is 5
+     * bits). Bit 3 would stretch the blank past its first match: unused. */
     x = ((ht >> 8) & 0x01) | ((hd >> 7) & 0x02) | ((hbs >> 6) & 0x04) |
         ((hs >> 4) & 0x10) | ((fifo >> 2) & 0x40);
-    if (hbe - hbs >= 64)
-        x |= 0x08;
     if (he - hs >= 32)
         x |= 0x20;
     wcrt(b, 0x5d, x);
