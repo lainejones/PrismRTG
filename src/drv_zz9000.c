@@ -108,6 +108,7 @@ extern struct ExpansionBase *ExpansionBase;
 #define TEMPLATE_OFFSET 0x3210000     /* Z3 staging area (templates, cursor) */
 #define TEMPLATE_MAX    0x10000
 #define STAGE_MAX_2_9   0x100000      /* the template scratch from 2.9.0 (memorymap.h) */
+#define P2D_BLOCK       0x40000       /* P2D's own staging: table + planes   */
 #define OP_P2C          7             /* planar to 8-bit chunky              */
 #define OP_P2D          8             /* planar to direct colour, via a table */
 
@@ -185,6 +186,9 @@ struct ZZPriv {
     UWORD gammaWant;       /* GAMMA= in hundredths while RTG shows, 0 = none */
     UWORD gammaBoot;       /* the firmware's own, for the Amiga's video  */
     ULONG stageMax;        /* bytes of planar staging at TEMPLATE_OFFSET */
+    ULONG p2dOff;          /* P2D's own block at the top of VRAM (0 = none) */
+    BOOL  p2dValid;        /* p2dTab is what the block's table holds     */
+    ULONG p2dTab[256];     /* ... the colour table as last written there */
 };
 
 static struct ZZPriv zzpriv;
@@ -506,6 +510,7 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
     UBYTE layers = 0xff, i;
     ULONG n;
     UWORD r;
+    BOOL own;
 
     /* 8-bit stays on the CPU: PrismD's p2c (p2c.S) beat staging + P2C,
      * 991 against 530 64x32 blits a second on the A4000 (2026-12-04) */
@@ -513,12 +518,23 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
         (d->bpp == 2 && !src->pens16) || w > 32767 || h > 32767 || line > 65535 ||
         table + plane * bm->Depth > p->stageMax)
         return PR_DECLINED;
+    own = p->p2dOff && table + plane * bm->Depth <= P2D_BLOCK;
+    if (own)
+        o = b->vram + p->p2dOff;
     Forbid();
+    /* the table: in P2D's own block only the entries that changed are
+     * written (a compare in fast RAM against ~100 us of Zorro writes) */
     for (n = 0; table && n < 256; n++, o += 4) {
         ULONG c = src->colours ? src->colours[n] : n * 0x010101UL;
-        *(volatile ULONG *)o = d->bpp == 2 ? (ULONG)src->pens16[n] << 16 :
+        c = d->bpp == 2 ? (ULONG)src->pens16[n] << 16 :
             (c & 0xff) << 24 | ((c >> 8) & 0xff) << 16 | ((c >> 16) & 0xff) << 8;
+        if (!own || !p->p2dValid || p->p2dTab[n] != c)
+            *(volatile ULONG *)o = c;
+        if (own)
+            p->p2dTab[n] = c;
     }
+    if (own)
+        p->p2dValid = TRUE;
     for (i = 0; i < bm->Depth; i++) {
         const UBYTE *s = (const UBYTE *)bm->Planes[i];
         if (s == (const UBYTE *)-1) {          /* all ones */
@@ -540,7 +556,7 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
     }
     /* every field the op reads, every time (the firmware swaps them in place) */
     GD32(p, GD_OFFSET0, d->offset);
-    GD32(p, GD_OFFSET1, TEMPLATE_OFFSET - VRAM_OFFSET);
+    GD32(p, GD_OFFSET1, own ? p->p2dOff : TEMPLATE_OFFSET - VRAM_OFFSET);
     GD32(p, GD_PITCH0, PAIR(d->pitch >> 2, line));
     GD32(p, GD_X0, PAIR(sx & 7, dx));
     GD16(p, GD_X2, w);
@@ -1224,6 +1240,7 @@ static void zz_RestoreState(struct PrismBoard *b)
 {
     struct ZZPriv *p = b->priv;
     UWORD i;
+    p->p2dValid = FALSE;      /* whoever borrowed the card may have used its VRAM */
     if (p->z3)
         for (i = 0; i < GD_CLUT1; i++)
             GD8(p, i, p->saved[i]);
@@ -1279,6 +1296,16 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     /* 2.9.0 reserves 1 MB of template scratch there; before, only what the
      * text templates have always used is known to be free */
     p->stageMax = fw >= FW_CAPTURE_HEAP ? STAGE_MAX_2_9 : TEMPLATE_MAX;
+    /* P2D's own block, the top P2D_BLOCK of VRAM: the colour table stays
+     * there between blits and is rewritten only where it changed (midwan,
+     * 2026-12-05: the 1 KB table is ~100 us of a 64x32 P2D). Blits that
+     * don't fit still stage at TEMPLATE_OFFSET with the whole table. */
+    p->p2dOff = 0;
+    p->p2dValid = FALSE;
+    if (p->z3 && b->vramSize > 8 * P2D_BLOCK) {
+        b->vramSize -= P2D_BLOCK;
+        p->p2dOff = b->vramSize;
+    }
 
     /* Where the pan has to point to show native video (as ZZ9000.card
      * 2.13 does it): the centred 1080p profiles, and 800x600 on firmware
