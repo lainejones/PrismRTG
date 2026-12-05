@@ -5,9 +5,10 @@
  * (86C325, 86C375, 86C385) PCI cards behind an Amiga PCI bridge, found
  * through openpci.library.
  *
- * EMULATION ONLY so far: it has run on WinUAE's Prometheus bridge with its
- * "Trio64 [PCI]" and "Virge [PCI]" (86C325) cards and on no real card. The
- * ViRGE/DX and /GX differences are written from the X.org driver alone.
+ * It has run on WinUAE's Prometheus bridge with its "Trio64 [PCI]" and
+ * "Virge [PCI]" (86C325) cards, and on one real card, a 4 MB ViRGE/DX
+ * (86C375) on a Firebird bridge (§9.5). The /GX differences are written
+ * from the X.org driver alone.
  *
  * Written from docs/s3-trio64-hw.md (section numbers below refer to it).
  *
