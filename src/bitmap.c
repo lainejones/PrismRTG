@@ -832,3 +832,14 @@ enum PrismResult pbm_hw_planar(const struct PrismPlanar *src,struct PBitMap *p,
     return pbm_result(p,board_planar(B,src,&d,sx,sy,dx,dy,w,h,mt,mask),
         (ULONG)dx*p->bpp,dy,(ULONG)w*p->bpp,h);
 }
+enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *src,struct PBitMap *p,
+    UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mask,const UBYTE *mplane,ULONG mbpr)
+{
+    struct PrismBoard *B = p->bd;
+    struct PrismSurface d;
+    if ((B->flags & PBF_PRESENT) || !p->inVram || !BOARD_CAN(B, planarMask) || !pbm_upload_rows(p,dy,h))
+        return PR_DECLINED;
+    pbm_surface(p,&d);
+    return pbm_result(p,board_planar_mask(B,src,&d,sx,sy,dx,dy,w,h,mask,mplane,mbpr),
+        (ULONG)dx*p->bpp,dy,(ULONG)w*p->bpp,h);
+}

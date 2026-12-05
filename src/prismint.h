@@ -214,6 +214,8 @@ enum PrismResult pbm_hw_rop(struct PBitMap *, struct PBitMap *, UWORD, UWORD, UW
 enum PrismResult pbm_hw_expand(struct PBitMap *, UWORD, UWORD, UWORD, UWORD, const UBYTE *, ULONG, ULONG, ULONG, BOOL);
 enum PrismResult pbm_hw_line(struct PBitMap *, WORD, WORD, WORD, WORD, ULONG);
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE, UBYTE);
+enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD,
+                                    UBYTE, const UBYTE *, ULONG);
 
 /* Fast paths for the common case, one of our own VRAM bitmaps on a linear
  * board: fills and copies the board's direct hooks can encode go straight

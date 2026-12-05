@@ -88,6 +88,22 @@ enum PrismResult board_planar(struct PrismBoard *b,const struct PrismPlanar *s,
     if ((ULONG)sx+w>row*8 || (ULONG)sy+h>s->bitmap->Rows) return PR_DECLINED;
     return finish(b,b->ops->planar(b,s,d,sx,sy,dx,dy,w,h,minterm,mask));
 }
+enum PrismResult board_planar_mask(struct PrismBoard *b,const struct PrismPlanar *s,
+    const struct PrismSurface *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,
+    UBYTE mask,const UBYTE *mplane,ULONG mbpr)
+{
+    ULONG row;
+    if (!s || !s->bitmap || !s->bitmap->Depth || s->bitmap->Depth>8 || !mplane ||
+        mbpr < ((ULONG)sx+w+7)/8 || !board_rect(d,dx,dy,w,h) || !ready(b,d))
+        return PR_DECLINED;
+    /* a driver built before the operation existed has a shorter table */
+    if (!b->ops || offsetof(struct PrismOps, planarMask) >= b->opsSize || !b->ops->planarMask)
+        return PR_DECLINED;
+    row=s->bitmap->BytesPerRow;
+    if (s->bitmap->Flags & BMF_INTERLEAVED) row/=s->bitmap->Depth;
+    if ((ULONG)sx+w>row*8 || (ULONG)sy+h>s->bitmap->Rows) return PR_DECLINED;
+    return finish(b,b->ops->planarMask(b,s,d,sx,sy,dx,dy,w,h,mask,mplane,mbpr));
+}
 
 /* ---- defaults for the optional board callbacks --------------------------
  * A driver with only setMode and setDisplayStart gets these. */

@@ -54,6 +54,14 @@ struct PrismOps {
      * rectangles of one that the caller checked. */
     enum PrismResult (*rop)(struct PrismBoard *, const struct PrismSurface *,
         const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE);
+    /* Added in 1.5: planar as above, written only where a mask plane's bit
+     * is set (BltMaskBitMapRastPort). The mask has the source's bit
+     * positions: row sy+r of the rectangle at mask + (sy+r) * maskBpr, from
+     * bit sx. The minterm is a copy (0xc0). A driver declines when its board
+     * can't (the ZZ9000 before its firmware has OP_P2D_MASK). */
+    enum PrismResult (*planarMask)(struct PrismBoard *, const struct PrismPlanar *,
+        const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD,
+        UBYTE, const UBYTE *, ULONG);   /* plane mask, mask plane, its row size */
 #ifdef PRISM_ABI_PROBE
     BOOL (*future)(struct PrismBoard *);     /* test only: an operation added later */
 #endif
@@ -77,4 +85,7 @@ enum PrismResult board_line(struct PrismBoard *, const struct PrismSurface *,
     WORD, WORD, WORD, WORD, ULONG);
 enum PrismResult board_planar(struct PrismBoard *, const struct PrismPlanar *,
     const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE, UBYTE);
+enum PrismResult board_planar_mask(struct PrismBoard *, const struct PrismPlanar *,
+    const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE,
+    const UBYTE *, ULONG);
 #endif

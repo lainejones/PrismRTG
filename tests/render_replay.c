@@ -23,6 +23,8 @@ enum PrismResult pbm_hw_expand(struct PBitMap *p,UWORD x,UWORD y,UWORD w,UWORD h
 { (void)w;(void)h;(void)src;(void)mod;(void)fg;(void)bg;(void)tr;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;return outcome; }
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *s,struct PBitMap *p,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt,UBYTE mask)
 { (void)s;(void)p;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mt;(void)mask;return PR_DECLINED; }
+enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *s,struct PBitMap *p,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mask,const UBYTE *m,ULONG mb)
+{ (void)s;(void)p;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mask;(void)m;(void)mb;return PR_DECLINED; }
 int main(void)
 {
     UBYTE pixels[64*8*4],bits[8]={0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80};

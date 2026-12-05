@@ -111,6 +111,8 @@ extern struct ExpansionBase *ExpansionBase;
 #define P2D_BLOCK       0x40000       /* P2D's own staging: table + planes   */
 #define OP_P2C          7             /* planar to 8-bit chunky              */
 #define OP_P2D          8             /* planar to direct colour, via a table */
+#define OP_P2D_MASK     20            /* ... written only where a mask plane is set */
+#define CFG_KEY_P2D_MASK 41           /* present (value = layout 1) with OP_P2D_MASK */
 
 /* firmware colour modes */
 #define CM_8BIT     0
@@ -188,6 +190,7 @@ struct ZZPriv {
     ULONG stageMax;        /* bytes of planar staging at TEMPLATE_OFFSET */
     ULONG p2dOff;          /* P2D's own block at the top of VRAM (0 = none) */
     BOOL  p2dValid;        /* p2dTab is what the block's table holds     */
+    BOOL  p2dMask;         /* the firmware has OP_P2D_MASK               */
     ULONG p2dTab[256];     /* ... the colour table as last written there */
 };
 
@@ -497,9 +500,10 @@ static enum PrismResult zz_rop(struct PrismBoard *b,const struct PrismSurface *s
  * bits, the 16-bit pixel in the entry's first two bytes. Staging stays
  * under Forbid() like every mailbox user; a blit bigger than the scratch
  * goes to the CPU. */
-static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar *src,
-                                  const struct PrismSurface *d, UWORD sx, UWORD sy,
-                                  UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mt, UBYTE mask)
+static enum PrismResult zz_p2d(struct PrismBoard *b, const struct PrismPlanar *src,
+                               const struct PrismSurface *d, UWORD sx, UWORD sy,
+                               UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mt, UBYTE mask,
+                               const UBYTE *mplane, ULONG mbpr)
 {
     struct ZZPriv *p = b->priv;
     const struct BitMap *bm = src->bitmap;
@@ -516,9 +520,9 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
      * 991 against 530 64x32 blits a second on the A4000 (2026-12-04) */
     if (p2c || !zz_surface(b, d) || (mt & 0xf0) != 0xc0 || mask != 0xff || d->pitch / 4 > 65535 ||
         (d->bpp == 2 && !src->pens16) || w > 32767 || h > 32767 || line > 65535 ||
-        table + plane * bm->Depth > p->stageMax)
+        table + plane * (bm->Depth + (mplane != NULL)) > p->stageMax)
         return PR_DECLINED;
-    own = p->p2dOff && table + plane * bm->Depth <= P2D_BLOCK;
+    own = p->p2dOff && table + plane * (bm->Depth + (mplane != NULL)) <= P2D_BLOCK;
     if (own)
         o = b->vram + p->p2dOff;
     Forbid();
@@ -554,6 +558,15 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
                 *o++ = s[n];
         }
     }
+    if (mplane) {                              /* OP_P2D_MASK: the mask after the planes */
+        const UBYTE *s = mplane + (ULONG)sy * mbpr + (sx >> 3);
+        for (r = 0; r < h; r++, s += mbpr) {
+            for (n = 0; n + 4 <= line; n += 4, o += 4)
+                *(volatile ULONG *)o = *(const ULONG *)(s + n);
+            for (; n < line; n++)
+                *o++ = s[n];
+        }
+    }
     /* every field the op reads, every time (the firmware swaps them in place) */
     GD32(p, GD_OFFSET0, d->offset);
     GD32(p, GD_OFFSET1, own ? p->p2dOff : TEMPLATE_OFFSET - VRAM_OFFSET);
@@ -570,13 +583,33 @@ static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar
     GD8(p, GD_U8USER0, zz_cm(d->bpp));
     GD8(p, GD_MASK, 0xff);
     GD8(p, GD_MINTERM, MINTERM_SRC);
-    W16(b, REG_DMA_OP, p2c ? OP_P2C : OP_P2D);
+    W16(b, REG_DMA_OP, mplane ? OP_P2D_MASK : p2c ? OP_P2C : OP_P2D);
     Permit();
     return PR_DONE;
 }
+static enum PrismResult zz_planar(struct PrismBoard *b, const struct PrismPlanar *src,
+                                  const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                  UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mt, UBYTE mask)
+{
+    return zz_p2d(b, src, d, sx, sy, dx, dy, w, h, mt, mask, NULL, 0);
+}
+/* Masked planar (icons): firmware with OP_P2D_MASK (config key 41, midwan's
+ * zz9000-firmware PR #393) takes the mask as one more plane after the
+ * source planes and writes only where its bit is set - a whole icon in one
+ * call. Older firmware ignores the opcode, so it is never sent there. */
+static enum PrismResult zz_planar_mask(struct PrismBoard *b, const struct PrismPlanar *src,
+                                       const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                       UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mask,
+                                       const UBYTE *mplane, ULONG mbpr)
+{
+    struct ZZPriv *p = b->priv;
+    if (!p->p2dMask)
+        return PR_DECLINED;
+    return zz_p2d(b, src, d, sx, sy, dx, dy, w, h, 0xc0, mask, mplane, mbpr);
+}
 
 static const struct PrismOps zz_ops={.fill=zz_fill,.copy=zz_copy,
-    .expand=zz_expand,.line=zz_line,.rop=zz_rop,.planar=zz_planar};
+    .expand=zz_expand,.line=zz_line,.rop=zz_rop,.planar=zz_planar,.planarMask=zz_planar_mask};
 
 /* ---- hardware cursor (Zorro III) ------------------------------------
  * The firmware cursor is 32x48 pixels; the image Prism hands over is 64x64
@@ -1328,6 +1361,15 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
         p->capOffset = CAPTURE_OFF_OLD;
     else
         p->capOffset = CAPTURE_OFFSET;
+    /* masked P2D: key 41 present with layout 1 (docs/p2d-mask.md in the
+     * firmware); older firmware reports it absent and ignores the opcode */
+    p->p2dMask = FALSE;
+    if (p->z3 && fw >= FW_CAPTURE_HEAP) {
+        UWORD lay;
+        W16(b, REG_CFG_KEY, CFG_KEY_P2D_MASK);
+        lay = R16(b, REG_CFG_KEY);
+        p->p2dMask = R16(b, REG_CFG_PRESENT) && lay == 1;
+    }
 
     b->setMode         = zz_SetMode;
     b->checkMode       = zz_CheckMode;

@@ -3185,6 +3185,14 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
         if (d.h - by0 < y1) y1 = d.h - by0;
         if (hi <= lo)
             return;
+        /* a board that takes the mask plane itself (ZZ9000 OP_P2D_MASK):
+         * the whole image in one call, no runs, no bands */
+        if (hwp && y1 > y0) {
+            struct PrismPlanar source = { b->src.bm, b->src.rgbTab ? b->src.rgbTab : d.rgbTab, d.penTab };
+            if (pbm_hw_planar_mask(&source, p, sx + lo, sy + y0, bx0 + lo, by0 + y0, hi - lo, y1 - y0,
+                                   d.bpp <= 1 ? b->mask & planes : b->mask, b->amask, mbpr) == PR_DONE)
+                return;
+        }
         WORD *cur = maskRuns, *nxt = maskRuns2, nnxt = -1;   /* nnxt: the next row's runs are in nxt */
         for (y = y0; y < y1; ) {
             WORD nr, first, span, band = 1;
