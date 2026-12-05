@@ -92,22 +92,25 @@ All registers read back.
 
 ### 2.1 The blitter (`rtl/rtg_blit.v`, newer cores only)
 
-Cores with `rtl/rtg_blit.v` (not in any release core yet) have a
-blitter that fills and copies rectangles of bytes in VRAM. Its registers
-follow the others; on older cores $10-$2F are not decoded and read 0.
+Cores with `rtl/rtg_blit.v` expose a versioned capability/status descriptor.
+Older cores return zero from the version and capability words.
+The ABI is defined in the core's `docs/rtg_blitter.md`.
 
 | Offset | Bits | Meaning |
 |---|---|---|
-| $10 | 22:0 | SRC (long): source, a VRAM offset |
-| $14 | 22:0 | DST (long): destination, a VRAM offset |
-| $18 | 13:0 | SSTRIDE, bytes from one source row to the next (0: the same row every time) |
-| $1A | 13:0 | DSTRIDE |
-| $1C | 13:0 | WIDTH, bytes per row, at most 16376 (the line buffer) |
-| $1E | 11:0 | HEIGHT, rows |
-| $20 | 31:0 | PAT (long): fill pattern; byte x of a row is byte x&3 of PAT, bits 31-24 first |
-| $24 | 2:0 | CMD. Write: bit 0 copy (0 = fill), bit 1 rows from the last one up (SRC/DST then the last row), bit 2 aborts the current job; a start is ignored while busy. Read: bit 0 busy |
-| $26 | 15:0 | CAPS, read only: **$B117** |
+| $10 | 15:0 | Operation capability bits |
+| $12 | 15:0 | ABI version, currently $0100 |
+| $14 | 15:0 | Busy/done/error/active-operation status |
+| $16 | 15:0 | Maximum row/byte width |
+| $18 | 15:0 | Maximum rows |
+| $1A | 15:0 | Command: abort, fill, copy, line, template, planar |
+| $1C | 15:0 | Common/op-specific flags |
+| $20-$24 | 31:0 | Source and destination VRAM byte offsets |
+| $28-$2E | 15:0 | Source/destination strides, width and height |
+| $30-$3C | 31:0 | Pattern/colours and operation-specific arguments |
 
+* Fills, byte copies, solid lines, 1-bit template expansion and bounded
+  planar-to-chunky/direct conversion are independently advertised.
 * A copy reads a whole row into the line buffer before writing it, so a
   row may overlap itself; rows that overlap go bottom-up when the
   destination lies after the source.
@@ -115,11 +118,14 @@ follow the others; on older cores $10-$2F are not decoded and read 0.
   for DDR; when it is done (before busy clears) it invalidates the
   core's cached copies of VRAM, a few hundred 114 MHz clocks. Small jobs
   are faster on the CPU; the driver declines those under 512 bytes.
-* The driver uses it through the operation table (fill and copy only),
-  so anything it declines falls back to the CPU. 8/16/32-bit fills are
-  one pattern fill; 24-bit fills write the first row by CPU and copy it
-  down with SSTRIDE 0. Copies between different surfaces whose memory
-  overlaps are declined.
+* The blitter is synchronous: busy clears only after accepted DDR writes
+  and CPU cache/read-stream invalidation. The driver aborts on timeout and
+  marks acceleration broken if the hardware does not quiesce.
+* The driver reserves a bounded staging tail in the RTG aperture for template
+  rows, planar planes and palettes (each palette entry is a big-endian 32-bit
+  word with the pixel right-aligned in the low `bpp` bytes in VRAM byte order,
+  matching `ARG0`/`ARG1` for lines and templates). Unsupported sizes/minterms
+  still fall back to the CPU.
 
 ## 3. Pixel formats
 

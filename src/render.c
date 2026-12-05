@@ -2058,7 +2058,10 @@ static __attribute__((noinline)) BOOL line_hw(struct PBitMap *p, WORD x, WORD y,
         return FALSE;
     if (b == 1)      c = pen;
     else if (b == 2) c = pixval(p, pen);
-    else {
+    else if (b == 3) {
+        pf_put(p->fmt, pen_rgb(p->rgbTab, pen), px);
+        c = ((ULONG)px[0] << 16) | ((ULONG)px[1] << 8) | px[2];
+    } else {
         pf_put(p->fmt, pen_rgb(p->rgbTab, pen), px);
         c = ((ULONG)px[0] << 24) | ((ULONG)px[1] << 16) | ((ULONG)px[2] << 8) | px[3];
     }
