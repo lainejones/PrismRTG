@@ -702,6 +702,14 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
         s3_clock(khz, V_VCO_MIN, V_VCO_MAX, &sr12, &sr13);
         wseq(b, 0x12, sr12);
         wseq(b, 0x13, sr13);
+        /* The load below takes the memory clock from SR10/SR11 too (ViRGE
+         * data book §9.2). With no BIOS run they read 00/00, no PLL setting
+         * (N and M start at 1, data book §9.1), and a ViRGE/DX then ran at
+         * 14.3 MHz: too slow for the display at 1024x768x16. 45/56 is
+         * 45.0 MHz, the chip's power-on clock (data book §17, SR10); 41/2E,
+         * 57.3 MHz, also worked. */
+        wseq(b, 0x10, 0x45);
+        wseq(b, 0x11, 0x56);
         wseq(b, 0x18, 0x00);                      /* one pixel a clock    */
         i = rseq(b, 0x15) & ~0x21;
         wseq(b, 0x15, i | 0x03);
