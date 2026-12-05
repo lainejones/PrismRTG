@@ -580,11 +580,13 @@ static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmu
     wcrt(b, 0x3c, (ht + 5) / 2);                  /* interlace retrace (unused) */
     wcrt(b, 0x42, 0x00);                          /* not interlaced       */
     /* CR5D: bit 8 of total, display end, blank start, sync start and the
-     * FIFO position; a sync longer than 32 cells (its end field is 5
-     * bits). Bit 3 would stretch the blank past its first match: unused. */
+     * FIFO position. The sync end field is 5 bits: bit 5 lets the sync
+     * run on to the second match, for a sync longer than 32 cells (32
+     * itself is the first match, the start does not count). Bit 3 would
+     * stretch the blank the same way: unused. */
     x = ((ht >> 8) & 0x01) | ((hd >> 7) & 0x02) | ((hbs >> 6) & 0x04) |
         ((hs >> 4) & 0x10) | ((fifo >> 2) & 0x40);
-    if (he - hs >= 32)
+    if (he - hs > 32)
         x |= 0x20;
     wcrt(b, 0x5d, x);
     /* CR5E: bit 10 of the vertical values; line compare bit 10 stays set */
