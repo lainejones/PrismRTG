@@ -5,9 +5,10 @@
  * (86C325, 86C375, 86C385) PCI cards behind an Amiga PCI bridge, found
  * through openpci.library.
  *
- * EMULATION ONLY so far: it has run on WinUAE's Prometheus bridge with its
- * "Trio64 [PCI]" and "Virge [PCI]" (86C325) cards and on no real card. The
- * ViRGE/DX and /GX differences are written from the X.org driver alone.
+ * It has run on WinUAE's Prometheus bridge with its "Trio64 [PCI]" and
+ * "Virge [PCI]" (86C325) cards, and on one real card, a 4 MB ViRGE/DX
+ * (86C375) on a Firebird bridge (§9.5). The /GX differences are written
+ * from the X.org driver alone.
  *
  * Written from docs/s3-trio64-hw.md (section numbers below refer to it).
  *
@@ -517,7 +518,19 @@ static BOOL s3_CheckMode(struct PrismBoard *b, struct PrismMode *m)
 }
 
 /* §3.3, §3.4: the VGA CRTC with the S3 overflow bits in CR5D / CR5E.
- * Horizontal values are in 8-pixel cells, times `hmul`; vertical in lines. */
+ * Horizontal values are in 8-pixel cells, times `hmul`; vertical in lines.
+ *
+ * The blank ends are the low 6 (horizontal, CR3 and CR5 bit 7) and 8
+ * (vertical, CR16) bits of the count where blanking stops, and the chip
+ * stops at the first count after the start that matches them. It never
+ * matches on a line's or frame's last count (X.org's vgaHW.c calls such
+ * cores "KGA"): an end there is missed and the blank runs on into the next
+ * line or frame. A ViRGE/DX lost x < 288 and y < 12 of 640x480 like that.
+ * So both blanks end one count before the total, and the horizontal one
+ * at most 63 cells after its start, where the 6-bit match still finds it;
+ * a wider blanking interval keeps its tail as border. CR5D bit 3, "End
+ * Horizontal Blank bit 6" in the ViRGE data book (§18), is not that on a
+ * ViRGE/DX: set, the blank ran on to the next match. */
 static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmul, ULONG pitch8)
 {
     UWORD ht, hd, hs, he, hbs, hbe, fifo, vt, vd, vs, ve, vbs, vbe;
@@ -525,13 +538,17 @@ static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmu
 
     ht  = t->ht / 8 * hmul - 5;       hd  = t->w / 8 * hmul - 1;
     hs  = t->hss / 8 * hmul;          he  = t->hse / 8 * hmul;
-    hbs = hd + 1;                     hbe = t->ht / 8 * hmul - 1;
+    hbs = hd + 1;                     hbe = t->ht / 8 * hmul - 2;
     fifo = (ht + hs + 1) / 2;         /* where the display FIFO starts fetching */
     if (fifo <= hs)
         fifo = hs + 1;
     vt  = t->vt - 2;                  vd  = (t->dbl ? t->h * 2 : t->h) - 1;
     vs  = t->vss;                     ve  = t->vse;
-    vbs = vd + 1;                     vbe = t->vt - 1;
+    vbs = vd + 1;                     vbe = t->vt - 2;
+    if (hbe - hbs > 63)
+        hbe = hbs + 63;
+    if (vbe - vbs > 127)              /* in reach of a 7-bit CR16 too  */
+        vbe = vbs + 127;
 
     mcrt(b, 0x11, 0x80, 0x00);                    /* unprotect CR0-7      */
     wcrt(b, 0x00, ht);
@@ -564,13 +581,13 @@ static void write_crtc(struct PrismBoard *b, const struct S3Timing *t, UBYTE hmu
     wcrt(b, 0x3c, (ht + 5) / 2);                  /* interlace retrace (unused) */
     wcrt(b, 0x42, 0x00);                          /* not interlaced       */
     /* CR5D: bit 8 of total, display end, blank start, sync start and the
-     * FIFO position; a blank longer than 64 cells and a sync longer than
-     * 32 (their end fields are 6 and 5 bits) */
+     * FIFO position. The sync end field is 5 bits: bit 5 lets the sync
+     * run on to the second match, for a sync longer than 32 cells (32
+     * itself is the first match, the start does not count). Bit 3 would
+     * stretch the blank the same way: unused. */
     x = ((ht >> 8) & 0x01) | ((hd >> 7) & 0x02) | ((hbs >> 6) & 0x04) |
         ((hs >> 4) & 0x10) | ((fifo >> 2) & 0x40);
-    if (hbe - hbs >= 64)
-        x |= 0x08;
-    if (he - hs >= 32)
+    if (he - hs > 32)
         x |= 0x20;
     wcrt(b, 0x5d, x);
     /* CR5E: bit 10 of the vertical values; line compare bit 10 stays set */
@@ -594,6 +611,21 @@ static void s3_ApplyStart(struct PrismBoard *b, ULONG off)
     wcrt(b, 0x69, (a >> 16) & 0x0f);
     wcrt(b, 0x0c, (a >> 8) & 0xff);
     wcrt(b, 0x0d, a & 0xff);
+}
+
+/* The graphics controller as every mode has it: CPU writes go to memory
+ * as they are (no set/reset, rotate or logic op, write mode 0, every bit) */
+static void s3_graphics(struct PrismBoard *b)
+{
+    wgrc(b, 0x00, 0x00);
+    wgrc(b, 0x01, 0x00);
+    wgrc(b, 0x02, 0x00);
+    wgrc(b, 0x03, 0x00);
+    wgrc(b, 0x04, 0x00);
+    wgrc(b, 0x05, 0x40);                          /* 256-colour shift     */
+    wgrc(b, 0x06, 0x01);                          /* graphics             */
+    wgrc(b, 0x07, 0x0f);
+    wgrc(b, 0x08, 0xff);
 }
 
 static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
@@ -671,6 +703,14 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
         s3_clock(khz, V_VCO_MIN, V_VCO_MAX, &sr12, &sr13);
         wseq(b, 0x12, sr12);
         wseq(b, 0x13, sr13);
+        /* The load below takes the memory clock from SR10/SR11 too (ViRGE
+         * data book §9.2). With no BIOS run they read 00/00, no PLL setting
+         * (N and M start at 1, data book §9.1), and a ViRGE/DX then ran at
+         * 14.3 MHz: too slow for the display at 1024x768x16. 45/56 is
+         * 45.0 MHz, the chip's power-on clock (data book §17, SR10); 41/2E,
+         * 57.3 MHz, also worked. */
+        wseq(b, 0x10, 0x45);
+        wseq(b, 0x11, 0x56);
         wseq(b, 0x18, 0x00);                      /* one pixel a clock    */
         i = rseq(b, 0x15) & ~0x21;
         wseq(b, 0x15, i | 0x03);
@@ -725,15 +765,7 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
         }
     }
 
-    wgrc(b, 0x00, 0x00);
-    wgrc(b, 0x01, 0x00);
-    wgrc(b, 0x02, 0x00);
-    wgrc(b, 0x03, 0x00);
-    wgrc(b, 0x04, 0x00);
-    wgrc(b, 0x05, 0x40);                          /* 256-colour shift     */
-    wgrc(b, 0x06, 0x01);                          /* graphics             */
-    wgrc(b, 0x07, 0x0f);
-    wgrc(b, 0x08, 0xff);
+    s3_graphics(b);
 
     for (i = 0; i < 16; i++)
         wattr(b, i, i);
@@ -1130,6 +1162,36 @@ static ULONG s3_MemSize(struct PrismBoard *b, ULONG limit)
     return size;
 }
 
+/* A ViRGE's memory size (CR36 bits 7-5: 000 4 MB, 100 2 MB) comes from
+ * straps, and 4 MB need pin 50 as RAS1 for the second bank (SRA bit 6,
+ * power-on 0; ViRGE data book §7, §17 SRA, §18 CR36). With no BIOS run a
+ * 4 MB ViRGE/DX came up with CR36 FE and SRA 00, and only its first 2 MB
+ * answered. So: 4 MB with RAS1, else 2 MB with pin 50 as it was, else the
+ * straps as they came; the memory test says which holds. The /DX then
+ * gets its one DRAM mode, 1-cycle EDO (CR36 bits 3-2 = 00; 10 and 11 are
+ * reserved there, DX data book §4). */
+static ULONG virge_MemSize(struct PrismBoard *b, ULONG limit)
+{
+    struct S3Priv *p = b->priv;
+    UBYTE cr36 = rcrt(b, 0x36), sra = rseq(b, 0x0a);
+    ULONG size;
+
+    wcrt(b, 0x36, cr36 & 0x1f);
+    wseq(b, 0x0a, sra | 0x40);
+    if ((size = s3_MemSize(b, limit)) < 0x400000) {
+        wseq(b, 0x0a, sra & ~0x40);
+        wcrt(b, 0x36, (cr36 & 0x1f) | 0x80);
+        if ((size = s3_MemSize(b, limit)) < 0x200000) {
+            wseq(b, 0x0a, sra);
+            wcrt(b, 0x36, cr36);
+            size = s3_MemSize(b, limit);
+        }
+    }
+    if (p->chip == CHIP_VIRGE_DX)
+        mcrt(b, 0x36, 0x0c, 0x00);
+    return size;
+}
+
 static BOOL s3_probe(struct PrismBoard *b)
 {
     static const struct { UWORD device; UBYTE chip, id0, id1; const char *name; } chips[] = {
@@ -1201,8 +1263,17 @@ static BOOL s3_probe(struct PrismBoard *b)
         goto fail;
     }
     s3_wake(b);
+    /* CPU writes as a mode set leaves them: all four planes, chain-4, and
+     * the graphics controller out of the way. Without a BIOS these are
+     * what the chip came up with (a ViRGE/DX: map mask 0, write mode 3),
+     * the size test's writes did not land, and 2 MB were found as 1 MB. */
+    wseq(b, 0x02, 0x0f);
     wseq(b, 0x04, 0x0e);
-    b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
+    s3_graphics(b);
+    if (p->chip == CHIP_TRIO64)
+        b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
+    else
+        b->vramSize = virge_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
 
     /* pixels in PC byte order (§3.4) */
     b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);

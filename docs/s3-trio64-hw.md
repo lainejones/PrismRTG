@@ -17,9 +17,18 @@ Facts only; no code was taken over. The sources:
 * **openpci.library 40.16** (Thomas Richter, Aminet
   `driver/other/openpci68k.lha`): `Development/openpci.doc`, `openpci.fd`,
   `Include/libraries/pcitags.h`.
+* S3's data books, cited by section: the **ViRGE book**, *ViRGE
+  Integrated 3D Accelerator* (86C325), and the **DX book**, *ViRGE/DX &
+  GX 3D Accelerators* (preliminary), which lists what the 86C375/385
+  change.
+* **One real card** (§9.5): a Diamond Stealth 3D 2000 Pro, ViRGE/DX
+  (86C375, PCI `5333:8A01` rev 1), 4 MB EDO, on an A4000 with a Z3660
+  (68LC060) and a Firebird PCI bridge, openpci.library 40.16. What was
+  read off it is marked "(measured)".
 
-Status: **emulation only**. Everything marked "emulator" below has been
-seen to work in WinUAE; nothing here has been tried on a real card.
+Status: the Trio64 and the plain ViRGE are **emulation only**: everything
+marked "emulator" below has been seen to work in WinUAE. The ViRGE/DX has
+run on the one real card above.
 
 ## 1. Finding the card: openpci.library
 
@@ -114,7 +123,22 @@ character cells (total - 5, display end - 1), vertical in lines
 * **CR5D**: bit 0 horizontal total bit 8, bit 1 display end bit 8, bit 2
   blank start bit 8, bit 3 blank end + 64, bit 4 sync start bit 8, bit 5
   sync end + 32, bit 6 bit 8 of CR3B (`vid_s3.cpp` 1275-1280 for bits 0
-  and 1; the others from `chip_s3trio64.cpp` 440-500).
+  and 1; the others from `chip_s3trio64.cpp` 440-500). The ViRGE book
+  (§18) calls bit 3 "End Horizontal Blank bit 6" too.
+  **Not so on a ViRGE/DX (measured):** the horizontal blank end is 6 bits
+  (CR3 bits 4-0, CR5 bit 7), and the blank stops at the first count after
+  its start whose low 6 bits match. With bit 3 set the blank ran on past
+  that match: at 640x480x8 an end of 34 with bit 3 hid x < 280, the same
+  end without it hid nothing. So the end must lie within 63 cells of the
+  start, bit 3 stays clear, and a longer blanking interval keeps its tail
+  as border. Bit 5 is taken to work the same way for the 5-bit sync end
+  (a sync of exactly 32 cells ends on its first match without it).
+* **Neither blank end matches on the last count** of a line or a frame
+  (measured, ViRGE/DX; X.org's `vgaHW.c` calls such cores "KGA"). An end
+  there is missed and the blank runs into the next line or frame: ends at
+  the total - 1 hid x < 288, y < 12 at 640x480x8, x < 32, y < 115 at
+  800x600x8 and x < 320, y < 37 at 1024x768x8. The driver ends both one
+  count earlier.
 * **CR5E**: bit 0 vertical total bit 10, bit 1 display end bit 10, bit 2
   blank start bit 10, bit 4 sync start bit 10, bit 6 line compare bit 10
   (`vid_s3.cpp` 1281-1285).
@@ -215,6 +239,12 @@ no BIOS run. The driver probes too: a value written at 1 MB or 2 MB that
 appears at offset 0, or does not read back, is the end. A Trio64 has at
 most 4 MB.
 
+The probe's CPU writes reach memory only as a mode set leaves the chip:
+SR2 (map mask) `$0F`, chain-4, and the graphics controller as in §3.3. A
+cold ViRGE/DX came up with SR2 `$00`, GR1 `$0F`, GR3 `$1F`, GR5 `$1B`
+(write mode 3) and GR8 `$9F` (measured): the first test write did not
+read back and its 2 MB were taken for 1 MB. The driver sets them first.
+
 ## 8. The drawing engine, through I/O ports
 
 The 8514-style registers are 16-bit I/O ports; the emulator takes them a
@@ -266,8 +296,8 @@ the CRTC with its S3 overflow bits, the palette DAC and the power bits
 are the Trio64's (§2-§6). What differs:
 
 **Status: the ViRGE has run in WinUAE ("Virge [PCI]", which is the
-86C325). The ViRGE/DX and /GX lines are from the X.org driver alone:
-WinUAE has no such card, and nothing has run on a real one.**
+86C325), the ViRGE/DX on one real card (§9.5). The /GX lines are from
+the X.org driver alone: WinUAE has no such card.**
 
 ### 9.1 The BAR and the registers
 
@@ -287,9 +317,16 @@ WinUAE has no such card, and nothing has run on a real one.**
   resets the engine and is pulsed once); CR63, CR54, CR65, CR43 = 0;
   CR40 bit 0 clear. Memory port controls at `$8200`-`$820C`: `$010400`,
   0, `$0808`, `$08080810` (`s3v_driver.c` 2752-2755).
-* **Not done, and a risk on a real card:** nothing here runs the card's
-  BIOS, which is what normally sets the memory clock (SR10/SR11) and the
-  memory type (CR36). The driver leaves both as the chip powers up.
+* Nothing here runs the card's BIOS, which on a PC sets the memory size
+  and type (CR36, SRA) and the memory clock (SR10/SR11). The driver sets
+  them itself (§9.2, §9.5).
+* **Memory size (ViRGE book §7, §17 SRA, §18 CR36).** CR36 bits 7-5 are
+  strapped: 000 4 MB, 100 2 MB (the DX book §4 adds 110, 1 MB). 4 MB also
+  need pin 50 as RAS1, the second bank's RAS: SRA bit 6, 0 at power-on.
+  The driver tries 4 MB with RAS1, then 2 MB with pin 50 as it was, then
+  the straps as they came, and keeps the first the memory test confirms.
+  The ViRGE/DX then gets its one DRAM mode, 1-cycle EDO (CR36 bits 3-2 =
+  00; 10 and 11 are reserved on the DX, DX book §4).
 
 ### 9.2 The pixel clock and the pixel formats
 
@@ -301,6 +338,14 @@ WinUAE has no such card, and nothing has run on a real one.**
   rate and sets SR15 bit 4, as on the Trio64.
 * Loading it: SR15 with bits 1-0 set, bit 5 pulsed, then SR15 = `$83`
   (two-cycle memory writes) (`s3v_driver.c` 1924-1928, 2697).
+* **The bit 5 pulse loads the memory clock too**, from SR10/SR11 (ViRGE
+  book §9.2): f = 14.318 MHz x (M + 2) / ((N + 2) x 2^R), SR10 = R << 5 |
+  N, SR11 = M, N and M at least 1 (ViRGE book §9.1, §17). The chip
+  powers up at 45 MHz (ViRGE book §9.2, §17), yet a cold ViRGE/DX reads
+  SR10/SR11 as `$00`/`$00` (measured), so a load without writing them
+  first sets 14.3 MHz (measured 14.06-14.55 MHz). The driver writes
+  `$45`/`$56` (45.0 MHz) before every load. The DX book (§3.1.2) gives
+  66 MHz as the most for 1-cycle EDO.
 * CR67 bits 7-4: 0 = 8 bits, 3 = 15, 5 = 16, as on the Trio64, and
   15/16 bits take the horizontal counters at twice the values
   (`HorizScaleFactor`, `s3v_driver.c` 2570-2586; `vid_s3_virge.cpp`
@@ -352,6 +397,38 @@ WinUAE has no such card, and nothing has run on a real one.**
 * A fill is the pattern ROP with the colour at `$A4F4` (pattern
   foreground) and both mono pattern words `$FFFFFFFF`.
 * **No 4-byte pixels**: 32-bit screens are drawn by the CPU.
+
+### 9.5 A real ViRGE/DX (measured)
+
+The card of the sources list, its BIOS never run (an Amiga does not run
+it). Read with small test programs through the same VGA ports; the
+memory clock with the chip's own counter (SR14, SR16/SR17; ViRGE book
+§9.4) timed against the Amiga's E clock.
+
+* Untouched: misc output `$00`, so the CRTC answers at `$3Bx` until misc
+  bit 0 is set (§2). CR2D/CR2E `$8A`/`$01`, CR2F `$01`, CR30 `$E1`.
+* The straps: **CR36 `$FE`** (bits 7-5 = 111, not a 4 MB code; bits 3-2 =
+  11, reserved on the DX), CR37 `$FF`, CR68 `$FF`; SRA `$00`; SR10/SR11
+  `$00`/`$00`; the memory clock **45.05-45.14 MHz**.
+* Under the driver: CR36 `$12`, SRA `$40`, **4096 KB** (only the first
+  2 MB answer without SRA bit 6, and the old probe state found 1 MB).
+* **The memory clock decides what the display can fetch.** With SR10/SR11
+  loaded as `$00`/`$00` (14.3 MHz), 1024x768x16 (65 MHz x 2 bytes = 130
+  MB/s) showed stale pixels from 512 bytes (one display FIFO of 64
+  quadwords, DX book §4 MM8200) earlier on the same line; the frame
+  buffer itself was right. 640x480x32 (101 MB/s) was clean. At 45.0 MHz
+  (measured 44.93-45.03) and at 57.3 MHz (`$41`/`$2E`, 57.18-57.32)
+  1024x768x16, 1280x720x16 and 800x600x32 are clean. CR54/CR60
+  (arbitration), CR90 (fetch length), CR58 bit 7 and SRA bit 7 (RAS and
+  write timing) and CR66's PCI disconnects made no difference.
+* At 14.3 MHz palette reads (`$3C9`) gave `$FF` bytes and lost their
+  place; at 45 and 57.3 MHz they read back exactly.
+* Loading `$00`/`$00` again after a 57.3 MHz clock left the display
+  blank until a power cycle, even with 45 or 50 MHz loaded after it.
+  Values outside the ViRGE book's PLL range (its §9.1) are best never
+  loaded.
+* The picture is complete (first column 0, first row 0) at 8, 16 and 32
+  bits with the blank ends of §3.3.
 
 ## 10. Not used yet
 
