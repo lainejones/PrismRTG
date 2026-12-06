@@ -585,7 +585,9 @@ noted in every commit. With thanks to:
 * **Jusii** - the Z3660 driver: the board, its monitor switch, and fills,
   copies, text, lines and planar blits on its blitter (#13, #16-#20),
   written and tested on his own Z3660; the seven larger sizes (#14) and the
-  Workbench staying on the card after a ScreenMode change (#15).
+  Workbench staying on the card after a ScreenMode change (#15); and the
+  S3 ViRGE/DX on a real card: its blanking, all 4 MB and its memory clock
+  (#53, #58).
 * **Dimitris Panokostas** (midwan, author of Amiberry) - reviewed the UAE
   driver and found its `SetPanning` / `BitMapExtra` bug (#5), and made
   Amiberry's RTG hardware pointer the default (8.4.0) so PrismRTG shows a

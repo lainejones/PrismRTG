@@ -48,6 +48,14 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 4
+  S3 ViRGE/DX: works on a real card now (a Diamond Stealth 3D 2000 Pro,
+  4 MB). 8-bit screens show the whole picture (a strip on the left and
+  a band at the top were missing), all 4 MB of memory are found (1 MB
+  before), and 1024x768 at 16 bits no longer ghosts: the memory clock
+  stays at 45 MHz instead of dropping to 14.3 MHz at every mode change.
+  Thanks to jusii, who found all three on his own card.
+
 New in 1.5 beta 3
   Icons and other images drawn through a mask are faster: the mask is
   read once, a row at a time, and wide stretches go to the board's own
