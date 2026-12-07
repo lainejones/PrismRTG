@@ -15,7 +15,7 @@ What the columns mean: *Depths* is `tmpltest` at 8, 16, 24 and 32 bits
 every "0 wrong" line of `tmpltest` and `PrismBench` (planar blits,
 lines, text, fills, pixel arrays, templates, scaling...) against any
 line with wrong pixels; *p96test* is the Picasso96 API test. Boards
-WinUAE emulates that have no PrismRTG driver (CyberVision 64 and 64/3D,
+WinUAE emulates that had no PrismRTG driver (CyberVision 64 and 64/3D,
 Retina, Merlin, Domino, the PCI cards...) are not in the table; the P96
 adapter can drive those that have a Picasso96 `.card`, which this run
 did not include.
@@ -46,6 +46,9 @@ did not include.
   than their driver. From 1.5 beta 1 the `S3TRIO` driver takes them
   (`BOARD=S3TRIO`), 8/15/16/32-bit up to 1024x768; see
   [s3-trio64-hw.md](s3-trio64-hw.md). No speed figures yet.
+* **CyberVision 64** (Zorro III, S3 Trio64): also uses the `S3TRIO` driver.
+  On Amiberry, it passes p96cts at 8, 16 and 32 bits, `PrismBench` at 8 and
+  16 bits, and `p96test`.
 * **Graffity** (Ateo Concepts, autoconfig 2092/33+34, Cirrus GD5428):
   not detected in the first run; added to the Cirrus driver's board
   table the next morning from WinUAE's description (plain ports, the

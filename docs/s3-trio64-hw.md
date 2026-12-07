@@ -461,7 +461,53 @@ memory clock with the chip's own counter (SR14, SR16/SR17; ViRGE book
 * The picture is complete (first column 0, first row 0) at 8, 16 and 32
   bits with the blank ends of §3.3.
 
-## 10. Not used yet
+## 10. The CyberVision 64
+
+A Zorro III board by Phase 5, with an S3 Trio64 and 2 or 4 MB of video
+memory. Sources: NetBSD's `sys/arch/amiga/dev/grf_cv.c` (for facts only),
+p96drivers' `s3trio64/card_cybervision64.cpp` and `chip_s3trio64.cpp`, and
+Amiberry's `gfxboard.cpp`. **Emulation only**: tested on Amiberry and
+WinUAE, but not on a real card.
+
+The autoconfig manufacturer ID is **8512**, the product ID **34**. Offsets
+from the board's base address:
+
+| Offset | |
+|---|---|
+| `$0040001` | control register (byte, write-only) |
+| `$1400000` | frame buffer (4 MB) |
+| `$2000000` | I/O ports (§2 and §8) |
+
+Control register bits:
+
+| Bit | |
+|---|---|
+| 2 | reset: 0 = hold the chip in reset |
+| 3 | interrupt enable |
+| 4 | monitor switch: 1 = RTG, 0 = native video |
+| 5 | swap bytes in 16-bit words |
+| 6 | swap bytes in 32-bit longwords |
+| 7 | interrupt level: 1 = INT2, 0 = INT6 |
+
+* **Byte swapping** affects the whole frame buffer, but there can be bitmaps
+  of different depths in it. The driver leaves it off and uses little-endian
+  pixel formats, as on PCI.
+* **Initialization:** clear the control register, then set bit 2. Write
+  `$10` to port `$46E8`, `$01` to `$102` and `$08` to `$46E8`. Continue with
+  §3.1 and §3.2.
+* **Frame buffer address:** the chip must have it at 4 MB. Set CR59 to `$00`
+  and CR5A to `$40` before enabling linear addressing in CR58.
+* **Memory clock:** set it in SR10 and SR11 (see §4), then pulse SR15 bit 0
+  to load it. This driver uses 50 MHz, like NetBSD (which has an option for
+  55 MHz). p96drivers uses 54 MHz. At 55 MHz and up, also set SR15 bit 7.
+* **Monitor switch:** Amiberry before December 2026 ignores the control bit,
+  and shows RTG whenever the chip's display is on (SR1 bit 5 clear). The
+  driver changes both.
+* **Chip ID:** on WinUAE versions that use PCem's S3 code, CR2E reads `$00`
+  instead of `$11`, because `s3_cybervision_init()` in `pcem/vid_s3.cpp`
+  doesn't set it. The driver checks CR30 (`$E1`) instead.
+
+## 11. Not used yet
 
 * The engine's pattern fills, and short-stroke vectors (`$9EE8`).
 * The 64x64 sprite (CR45-CR4F; `vid_s3.cpp` 1120-1163): it has two

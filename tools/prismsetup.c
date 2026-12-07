@@ -22,6 +22,7 @@
  *                            13 MiSTer Minimig RTG (the core's Zorro III
  *                               board, or its fixed addresses on older
  *                               cores; any CPU but the 68EC020)
+ *                            14 CyberVision 64
  *                            - 11 and 12 only when none of ours is there
  *         ENV:PrismCardName  the card's name, or ""
  *         ENV:PrismP96Mon    the Picasso96 monitor file's name, or ""
@@ -137,6 +138,8 @@ static BOOL boardtype_matches(const char *bt, int card)
         return same_nocase(bt, "PicassoIV");
     if (card == 13)
         return same_nocase(bt, "MiSTer");
+    if (card == 14)
+        return same_nocase(bt, "CyberVision") || same_nocase(bt, "CyberVision64");
     return FALSE;
 }
 
@@ -465,7 +468,7 @@ static int detect(void)
                                    "ZZ9000 (Zorro II)", "Piccolo SD64", "Piccolo",
                                    "Spectrum 28/24", "Graffity",
                                    "Z3660", "Picasso IV", "UAE RTG card", "",
-                                   "MiSTer Minimig RTG" };
+                                   "MiSTer Minimig RTG", "CyberVision 64" };
     static char p96name[100];
     char p96card[100], monDir[40];
     int card = 0;
@@ -484,17 +487,18 @@ static int detect(void)
         else if (FindConfigDev(NULL, 0x144b, 1))                           card = 9;
         else if ((p4 = FindConfigDev(NULL, 2167, 24)) && p4->cd_BoardSize >= 0x1000000) card = 10;   /* Z3 mode */
         else if (FindConfigDev(NULL, 2167, 23) && FindConfigDev(NULL, 2167, 21))  card = 10;   /* Z2 mode */
+        else if (FindConfigDev(NULL, 8512, 34))                            card = 14;
         else if (FindConfigDev(NULL, 0x139c, 0x30) || minimig_fixed())     card = 13;
         CloseLibrary((struct Library *)ExpansionBase);
     }
     {
         /* test hook for the installer script: ENV:PrismFakeCard = 1..10
-         * or 13 stands in for a card this machine doesn't have (11 and 12
+         * or 13..14 stands in for a card this machine doesn't have (11 and 12
          * are found by what is installed, not faked) */
         char fake[8];
         int fc;
         if (GetVar("PrismFakeCard", fake, sizeof(fake), GVF_GLOBAL_ONLY) > 0 &&
-            sscanf(fake, "%d", &fc) == 1 && ((fc >= 1 && fc <= 10) || fc == 13))
+            sscanf(fake, "%d", &fc) == 1 && ((fc >= 1 && fc <= 10) || fc == 13 || fc == 14))
             card = fc;
     }
     p96card[0] = 0;

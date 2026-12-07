@@ -3,7 +3,8 @@
 /*
  * drv_s3trio.c - S3 Trio64 (86C764) and S3 ViRGE, ViRGE/DX and /GX
  * (86C325, 86C375, 86C385) PCI cards behind an Amiga PCI bridge, found
- * through openpci.library.
+ * through openpci.library. Also the Phase 5 CyberVision 64, a Zorro III
+ * board with a Trio64 (section 10).
  *
  * It has run on WinUAE's Prometheus bridge with its "Trio64 [PCI]" and
  * "Virge [PCI]" (86C325) cards, and on one real card, a 4 MB ViRGE/DX
@@ -35,6 +36,8 @@
 #include <exec/types.h>
 #include <exec/libraries.h>
 #include <utility/tagitem.h>
+#include <libraries/configvars.h>
+#include <proto/dos.h>
 #include <proto/exec.h>
 #include <inline/macros.h>
 #include <stdio.h>
@@ -79,7 +82,18 @@ static struct Library *OpenPciBase;
 #define PCI_CMD_IO         0x0001
 #define PCI_CMD_MEM        0x0002
 
+/* CyberVision 64 (section 10) */
+#define CV64_MFR       8512             /* autoconfig IDs                   */
+#define CV64_PROD      34
+#define CV64_CONTROL   0x0040001UL      /* board offsets: control register (write-only) */
+#define CV64_VRAM      0x1400000UL      /* frame buffer                     */
+#define CV64_IO        0x2000000UL      /* I/O ports                        */
+#define CV64_RUN       0x04             /* control bits: 0 = reset the chip */
+#define CV64_SWITCH    0x10             /* monitor switch: 1 = RTG, 0 = native */
+#define CV64_MCLK_KHZ  50000            /* memory clock                     */
+
 /* ---- VGA ports (offsets in the bridge's I/O space, §2) ---------------- */
+#define SETUP_OPT  0x102            /* wake up a non-PCI Trio64           */
 #define ATTR_W     0x3c0
 #define MISC_W     0x3c2
 #define VSE        0x3c3            /* video subsystem enable             */
@@ -94,6 +108,7 @@ static struct Library *OpenPciBase;
 #define CRT_I      0x3d4
 #define CRT_D      0x3d5
 #define STATUS1    0x3da
+#define SETUP_VSE  0x46e8           /* wake up a non-PCI Trio64           */
 #define ADVFUNC    0x4ae8           /* enhanced functions on/off (§3.6)   */
 
 /* the drawing engine's ports (§8): 16-bit registers, written a byte at a
@@ -216,6 +231,7 @@ struct S3Priv {
                                  processor (32-bit pixels)                 */
     volatile UBYTE *mmio;     /* ViRGE: the memory-mapped registers, or NULL
                                  when the bridge does not reach them       */
+    volatile UBYTE *cv64;     /* CyberVision 64 control register, or NULL  */
     char   name[40];
 };
 static struct S3Priv s3priv;
@@ -291,8 +307,25 @@ static void s3_unlock(struct PrismBoard *b)
 /* One-time set-up of everything a mode does not change (§3.2): linear
  * frame buffer on, enhanced register access, the chip's memory and FIFO
  * settings. The frame buffer's position (CR59/CR5A) is the PCI BAR, which
- * openpci.library has set; it is not touched. */
+ * openpci.library has set; it is not touched. On a CyberVision 64, it's
+ * always at 4 MB. */
 static void virge_wake(struct PrismBoard *b);
+static void s3_clock(ULONG khz, ULONG vcoMin, ULONG vcoMax, UBYTE *lo, UBYTE *hi);
+
+/* Set the CyberVision 64's memory clock, since there's no BIOS to do it
+ * (section 10). Pulsing SR15 bit 0 loads the new clock. Bit 7 is only for
+ * 55 MHz and up. */
+static void cv64_mclk(struct PrismBoard *b)
+{
+    UBYTE sr10, sr11, sr15 = rseq(b, 0x15) & ~0x81;
+
+    s3_clock(CV64_MCLK_KHZ, V_VCO_MIN, VCO_MAX, &sr10, &sr11);
+    wseq(b, 0x10, sr10);
+    wseq(b, 0x11, sr11);
+    wseq(b, 0x15, sr15);
+    wseq(b, 0x15, sr15 | 0x01);
+    wseq(b, 0x15, sr15);
+}
 
 static void s3_wake(struct PrismBoard *b)
 {
@@ -313,6 +346,11 @@ static void s3_wake(struct PrismBoard *b)
     wcrt(b, 0x35, 0x00);                /* bank 0                           */
     wcrt(b, 0x6a, 0x00);
     wcrt(b, 0x53, 0x00);                /* no memory-mapped I/O             */
+    if (p->cv64) {
+        cv64_mclk(b);
+        wcrt(b, 0x59, 0x00);            /* frame buffer at 4 MB             */
+        wcrt(b, 0x5a, 0x40);
+    }
     wcrt(b, 0x58, 0x13);                /* linear addressing, largest window */
     mcrt(b, 0x40, 0x01, 0x01);          /* enhanced register access ...     */
     outb(b, ADVFUNC, inb(b, ADVFUNC) | 0x01);   /* ... and enhanced functions */
@@ -1229,6 +1267,17 @@ static void s3_SetPower(struct PrismBoard *b, UBYTE level)
     p->power = level;
 }
 
+/* Switch the monitor to RTG or native video. Old Amiberry versions ignore the
+ * switch bit and check if the chip's display is on (SR1 bit 5), so change both. */
+static void cv64_SetSwitch(struct PrismBoard *b, BOOL rtg)
+{
+    struct S3Priv *p = b->priv;
+
+    *p->cv64 = rtg ? CV64_RUN | CV64_SWITCH : CV64_RUN;
+    if (p->bpp)
+        mseq(b, 0x01, 0x20, rtg ? 0x00 : 0x20);
+}
+
 /* PrismD is quitting: picture off. */
 static void s3_Shutdown(struct PrismBoard *b)
 {
@@ -1251,6 +1300,10 @@ static void s3_Release(void)
 {
     struct S3Priv *p = &s3priv;
 
+    if (p->cv64) {
+        *p->cv64 = CV64_RUN;             /* back to native video */
+        p->cv64 = NULL;
+    }
     if (p->obtained) {
         pci_release_card(p->dev);
         p->obtained = FALSE;
@@ -1310,13 +1363,121 @@ static ULONG virge_MemSize(struct PrismBoard *b, ULONG limit)
     return size;
 }
 
-static BOOL s3_probe(struct PrismBoard *b)
+/* Supported chips, by PCI device ID (which is also in CR2D and CR2E) */
+static const struct S3Chip { UWORD device; UBYTE chip; const char *name; } chips[] = {
+    { PCI_DEVICE_TRIO64,  CHIP_TRIO64,   "Trio64"   },
+    { PCI_DEVICE_VIRGE,   CHIP_VIRGE,    "ViRGE"    },
+    { PCI_DEVICE_VIRGEDX, CHIP_VIRGE_DX, "ViRGE/DX" },
+};
+
+/* Initialize the chip and fill in the PrismBoard. The caller has already set
+ * b->regs, b->vram and p->name. Returns FALSE if the chip doesn't respond. */
+static BOOL s3_init(struct PrismBoard *b, const struct S3Chip *chip, ULONG memSize)
 {
-    static const struct { UWORD device; UBYTE chip, id0, id1; const char *name; } chips[] = {
-        { PCI_DEVICE_TRIO64,  CHIP_TRIO64,   0x88, 0x11, "Trio64"   },
-        { PCI_DEVICE_VIRGE,   CHIP_VIRGE,    0x56, 0x31, "ViRGE"    },
-        { PCI_DEVICE_VIRGEDX, CHIP_VIRGE_DX, 0x8a, 0x01, "ViRGE/DX" },
-    };
+    struct S3Priv *p = &s3priv;
+
+    b->priv      = p;
+    p->awake     = FALSE;
+    p->bpp       = 0;
+    p->panOffset = 0;
+    p->gePitch   = 0;
+    p->chip      = chip->chip;
+    p->streams   = FALSE;
+    /* a ViRGE's registers are 16 MB into its BAR: only when the bridge
+     * maps that much of it */
+    p->mmio      = p->chip != CHIP_TRIO64 && memSize >= V_MMIO_END ? b->vram + V_MMIO_OFFSET : NULL;
+
+    /* is the chip there behind the ports? (§2.1, §9) On some WinUAE
+     * versions, a CyberVision 64's CR2E reads 0, so check CR30 instead. */
+    s3_unlock(b);
+    if (rcrt(b, 0x2d) != chip->device >> 8 ||
+        (rcrt(b, 0x2e) != (chip->device & 0xff) && !(p->cv64 && rcrt(b, 0x30) == 0xe1))) {
+        printf("PrismD: %s: the chip does not answer at its VGA ports ($%08lx)\n",
+               p->name, (unsigned long)b->regs);
+        return FALSE;
+    }
+    s3_wake(b);
+    /* CPU writes as a mode set leaves them: all four planes, chain-4, and
+     * the graphics controller out of the way. Without a BIOS these are
+     * what the chip came up with (a ViRGE/DX: map mask 0, write mode 3),
+     * the size test's writes did not land, and 2 MB were found as 1 MB. */
+    wseq(b, 0x02, 0x0f);
+    wseq(b, 0x04, 0x0e);
+    s3_graphics(b);
+    if (p->chip == CHIP_TRIO64)
+        b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
+    else
+        b->vramSize = virge_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
+
+    /* pixels in PC byte order (§3.4) */
+    b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);
+    if (p->chip == CHIP_TRIO64) {
+        b->flags    = PBF_BLIT_32;
+        b->ops      = &s3_ops;
+        b->waitBlit = s3_WaitBlit;
+    } else {
+        b->flags    = 0;
+        if (p->mmio) {
+            b->ops      = &virge_ops;
+            b->waitBlit = virge_WaitBlit;
+        } else {
+            /* no registers: no engine, and no streams processor for
+             * 4-byte pixels */
+            b->formats &= ~PF_BIT(PF_BGRA32);
+            b->flags   |= PBF_ACCEL_BROKEN;
+            printf("PrismD: %s: the bridge maps %lu MB of the card, the registers at 16 MB are "
+                   "out of reach - no blitter, no 32-bit\n", p->name, (unsigned long)(memSize >> 20));
+        }
+    }
+    b->name      = p->name;
+    b->maxWidth  = 1280;
+    b->maxHeight = 1024;
+
+    b->setMode         = s3_SetMode;
+    b->checkMode       = s3_CheckMode;
+    b->setDisplayStart = s3_SetDisplayStart;
+    b->setPalette      = s3_SetPalette;
+    b->waitVBlank      = s3_WaitVBlank;
+    b->setPower        = s3_SetPower;
+    b->shutdown        = s3_Shutdown;
+    return TRUE;
+}
+
+/* Find a CyberVision 64 (section 10) */
+static BOOL cv64_probe(struct PrismBoard *b)
+{
+    struct S3Priv *p = &s3priv;
+    struct ConfigDev *cd = driver_find(NULL, CV64_MFR, CV64_PROD);
+    UBYTE *base;
+
+    if (!cd)
+        return FALSE;
+    base = cd->cd_BoardAddr;
+    b->configDev = cd;
+    b->regs      = base + CV64_IO;
+    b->vram      = base + CV64_VRAM;
+    p->cv64      = base + CV64_CONTROL;
+    strcpy(p->name, "CyberVision 64");
+
+    *p->cv64 = 0;                        /* reset; also byte swap off, native video */
+    Delay(1);
+    *p->cv64 = CV64_RUN;
+    Delay(1);
+    outb(b, SETUP_VSE, 0x10);            /* enter setup mode */
+    outb(b, SETUP_OPT, 0x01);            /* wake up the chip */
+    outb(b, SETUP_VSE, 0x08);            /* leave setup mode */
+
+    if (!s3_init(b, &chips[0], 0x400000)) {
+        s3_Release();
+        return FALSE;
+    }
+    b->setSwitch = cv64_SetSwitch;
+    return TRUE;
+}
+
+/* Find a PCI card, using openpci.library */
+static BOOL pci_probe(struct PrismBoard *b)
+{
     struct S3Priv *p = &s3priv;
     struct TagItem find[] = {
         { PRM_Vendor, PCI_VENDOR_S3 }, { PRM_Device, PCI_DEVICE_TRIO64 }, { TAG_DONE, 0 } };
@@ -1361,76 +1522,19 @@ static BOOL s3_probe(struct PrismBoard *b)
     b->configDev = NULL;                 /* a PCI device has no autoconfig node */
     b->regs      = (volatile UBYTE *)io;
     b->vram      = (UBYTE *)mem;
-    b->priv      = p;
-    p->awake     = FALSE;
-    p->bpp       = 0;
-    p->panOffset = 0;
-    p->gePitch   = 0;
-    p->chip      = chips[c].chip;
-    p->streams   = FALSE;
-    /* a ViRGE's registers are 16 MB into its BAR: only when the bridge
-     * maps that much of it */
-    p->mmio      = p->chip != CHIP_TRIO64 && memSize >= V_MMIO_END ? (volatile UBYTE *)mem + V_MMIO_OFFSET : NULL;
-
-    /* is the chip there behind the ports? (§2.1, §9: CR2D and CR2E hold
-     * the PCI device number) */
-    s3_unlock(b);
-    if (rcrt(b, 0x2d) != chips[c].id0 || rcrt(b, 0x2e) != chips[c].id1) {
-        printf("PrismD: S3 %s at PCI: the chip does not answer at its VGA ports ($%08lx)\n",
-               chips[c].name, (unsigned long)io);
-        goto fail;
-    }
-    s3_wake(b);
-    /* CPU writes as a mode set leaves them: all four planes, chain-4, and
-     * the graphics controller out of the way. Without a BIOS these are
-     * what the chip came up with (a ViRGE/DX: map mask 0, write mode 3),
-     * the size test's writes did not land, and 2 MB were found as 1 MB. */
-    wseq(b, 0x02, 0x0f);
-    wseq(b, 0x04, 0x0e);
-    s3_graphics(b);
-    if (p->chip == CHIP_TRIO64)
-        b->vramSize = s3_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
-    else
-        b->vramSize = virge_MemSize(b, memSize < 0x400000 ? memSize : 0x400000);
-
-    /* pixels in PC byte order (§3.4) */
-    b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);
-    if (p->chip == CHIP_TRIO64) {
-        sprintf(p->name, "S3 Trio64%s PCI", (revision & 0x40) ? "V+" : "");
-        b->flags    = PBF_BLIT_32;
-        b->ops      = &s3_ops;
-        b->waitBlit = s3_WaitBlit;
-    } else {
-        sprintf(p->name, "S3 %s PCI", chips[c].name);
-        b->flags    = 0;
-        if (p->mmio) {
-            b->ops      = &virge_ops;
-            b->waitBlit = virge_WaitBlit;
-        } else {
-            /* no registers: no engine, and no streams processor for
-             * 4-byte pixels */
-            b->formats &= ~PF_BIT(PF_BGRA32);
-            b->flags   |= PBF_ACCEL_BROKEN;
-            printf("PrismD: S3 %s at PCI: the bridge maps %lu MB of the card, the registers at 16 MB are "
-                   "out of reach - no blitter, no 32-bit\n", chips[c].name, (unsigned long)(memSize >> 20));
-        }
-    }
-    b->name      = p->name;
-    b->maxWidth  = 1280;
-    b->maxHeight = 1024;
-
-    b->setMode         = s3_SetMode;
-    b->checkMode       = s3_CheckMode;
-    b->setDisplayStart = s3_SetDisplayStart;
-    b->setPalette      = s3_SetPalette;
-    b->waitVBlank      = s3_WaitVBlank;
-    b->setPower        = s3_SetPower;
-    b->shutdown        = s3_Shutdown;
-    return TRUE;
+    sprintf(p->name, "S3 %s%s PCI", chips[c].name,
+            chips[c].chip == CHIP_TRIO64 && (revision & 0x40) ? "V+" : "");
+    if (s3_init(b, &chips[c], memSize))
+        return TRUE;
 
 fail:
     s3_Release();
     return FALSE;
+}
+
+static BOOL s3_probe(struct PrismBoard *b)
+{
+    return cv64_probe(b) || pci_probe(b);
 }
 
 #ifdef PRISM_DRIVER_MODULE
