@@ -24,7 +24,8 @@
  * Only I/O ports and the frame buffer are used. The chip's enhanced
  * registers in the old VGA memory window ($A8000), which the bridges do
  * not all pass on, are not: the drawing engine is driven through its
- * 8514-style I/O ports instead (fills and copies; §8). No sprite yet.
+ * 8514-style I/O ports instead (fills, copies, lines and text; §8). No
+ * sprite yet.
  *
  * The ViRGE (§9) is the same VGA core with another clock range, 32-bit
  * pixels only through its "streams" processor, and a drawing engine that
@@ -101,12 +102,19 @@ static struct Library *OpenPciBase;
 #define GE_CUR_X   0x86e8
 #define GE_DEST_Y  0x8ae8
 #define GE_DEST_X  0x8ee8
-#define GE_MAJ_CNT 0x96e8           /* width - 1                          */
-#define GE_STAT    0x9ae8           /* read: +1 bit 1 = busy              */
+#define GE_AXSTP   0x8ae8           /* a line's axial step (= GE_DEST_Y)  */
+#define GE_DIASTP  0x8ee8           /* and diagonal step (= GE_DEST_X)    */
+#define GE_ERR     0x92e8           /* and error term                     */
+#define GE_MAJ_CNT 0x96e8           /* width - 1, a line's length         */
+#define GE_STAT    0x9ae8           /* read: +1 bit 1 = busy; bit 0 = the
+                                       FIFO has no 8 free entries         */
 #define GE_CMD     0x9ae8           /* write: starts on the high byte     */
+#define GE_BKGD    0xa2e8           /* background colour                  */
 #define GE_FRGD    0xa6e8           /* foreground colour                  */
 #define GE_WRTMASK 0xaae8
+#define GE_BMIX    0xb6e8           /* background mix                     */
 #define GE_FMIX    0xbae8           /* foreground mix                     */
+#define GE_PIX     0xe2e8           /* pixel transfer: data from the CPU  */
 #define GE_MULTI   0xbee8           /* indexed: bits 15-12 the register   */
 #define GM_MIN_CNT 0x0000           /* height - 1                         */
 #define GM_SCIS_T  0x1000
@@ -118,10 +126,17 @@ static struct Library *OpenPciBase;
 #define GM_MISC    0xe000
 #define MIX_COLOUR 0x27             /* the foreground colour, as it is    */
 #define MIX_VRAM   0x67             /* display memory, as it is           */
+#define BMIX_COLOUR 0x07            /* the background colour, as it is    */
+#define BMIX_KEEP  0x03             /* the destination left alone         */
+#define PIX_MONO   0x0080           /* GM_PIXCNTL: CPU bits pick the mix  */
+#define CMD_LINE   0x2011           /* Bresenham line, draw, write        */
 #define CMD_FILL   0x4011           /* rectangle, draw, write             */
 #define CMD_BLT    0xc011           /* BitBlt, draw, write                */
 #define CMD_XPOS   0x0020
+#define CMD_YMAJOR 0x0040           /* a line's long axis is Y            */
 #define CMD_YPOS   0x0080
+#define CMD_CPU    0x0100           /* wait for data from the CPU, 8 bits
+                                       at a time (bus size 0)             */
 #define GE_MAX     4095             /* 12-bit coordinates                 */
 
 /* ---- ViRGE memory-mapped registers (§9): 32 bits, little-endian, at
@@ -957,7 +972,110 @@ static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface 
     return ge_idle(b) ? PR_DONE : PR_FAILED;
 }
 
-static const struct PrismOps s3_ops = { .fill = s3_fill, .copy = s3_copy };
+/* Solid lines with the engine's Bresenham (§8.1). PrismD's rule
+ * (line_solid in render.c): after i steps along the long axis the line
+ * has moved round(i * S / L) along the short one, halves rounded up,
+ * from the starting end. The engine draws a pixel, then steps the short
+ * axis too when its error term is >= 0, adding the diagonal step, or
+ * else adds the axial one: started at 2S - L that is exactly the rule. */
+static enum PrismResult s3_line(struct PrismBoard *b, const struct PrismSurface *d,
+                                WORD x, WORD y, WORD dx, WORD dy, ULONG c)
+{
+    struct S3Priv *p = b->priv;
+    UWORD ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, l, s;
+    UWORD cmd = CMD_LINE;
+    ULONG ox, oy;
+
+    if ((b->flags & PBF_ACCEL_BROKEN) ||
+        !ge_origin(d, dx < 0 ? x + dx : x, dy < 0 ? y + dy : y, ax + 1, ay + 1, &ox, &oy))
+        return PR_DECLINED;
+    /* the starting end, from the box's top left corner */
+    if (dx < 0) ox += ax;
+    if (dy < 0) oy += ay;
+    if (ax >= ay) { l = ax; s = ay; }
+    else          { l = ay; s = ax; cmd |= CMD_YMAJOR; }
+    if (dx >= 0) cmd |= CMD_XPOS;
+    if (dy >= 0) cmd |= CMD_YPOS;
+    if (!ge_idle(b))
+        return PR_DECLINED;
+    if (!ge_format(b, d->pitch, d->bpp))
+        return PR_DECLINED;
+    ge_mix(b, p, MIX_COLOUR);
+    if (d->bpp == 4)
+        ge_w(b, GE_MULTI, GM_MISC);
+    ge_colour(b, GE_FRGD, d->bpp, c);
+    ge_w(b, GE_CUR_X, ox);
+    ge_w(b, GE_CUR_Y, oy);
+    /* 14-bit two's complement; l is at most 4095, so 2S - 2L fits */
+    ge_w(b, GE_AXSTP, 2 * s);
+    ge_w(b, GE_DIASTP, (UWORD)(2 * s - 2 * l) & 0x3fff);
+    ge_w(b, GE_ERR, (UWORD)(2 * s - l) & 0x3fff);
+    ge_w(b, GE_MAJ_CNT, l);              /* l + 1 pixels, both ends */
+    ge_w(b, GE_CMD, cmd);
+    /* an overwrite: PrismD can draw it again on the CPU */
+    return ge_idle(b) ? PR_DONE : PR_FAILED;
+}
+
+/* Text and templates (§8.2): a rectangle fill whose pixels take the
+ * foreground mix where the CPU's bit is 1 and the background mix where
+ * it is 0. The bits go in a byte at a time through the pixel transfer
+ * port, the leftmost pixel in bit 7 as in an Amiga template; every row
+ * starts with a new byte, its unused bits are dropped. */
+static enum PrismResult s3_expand(struct PrismBoard *b, const struct PrismSurface *d,
+                                  UWORD x, UWORD y, UWORD w, UWORD h, const UBYTE *src,
+                                  ULONG mod, ULONG fg, ULONG bg, BOOL transparent)
+{
+    struct S3Priv *p = b->priv;
+    ULONG ox, oy, rb = ((ULONG)w + 7) >> 3, k, n;
+    UWORD r;
+
+    if ((b->flags & PBF_ACCEL_BROKEN) || !ge_origin(d, x, y, w, h, &ox, &oy))
+        return PR_DECLINED;
+    if (!ge_idle(b))
+        return PR_DECLINED;
+    if (!ge_format(b, d->pitch, d->bpp))
+        return PR_DECLINED;
+    ge_mix(b, p, MIX_COLOUR);
+    ge_w(b, GE_BMIX, transparent ? BMIX_KEEP : BMIX_COLOUR);
+    if (d->bpp == 4)
+        ge_w(b, GE_MULTI, GM_MISC);
+    ge_colour(b, GE_FRGD, d->bpp, fg);
+    if (!transparent) {
+        if (d->bpp == 4)
+            ge_w(b, GE_MULTI, GM_MISC);
+        ge_colour(b, GE_BKGD, d->bpp, bg);
+    }
+    ge_w(b, GE_MULTI, GM_PIXCNTL | PIX_MONO);
+    ge_w(b, GE_CUR_X, ox);
+    ge_w(b, GE_CUR_Y, oy);
+    ge_w(b, GE_MAJ_CNT, w - 1);
+    ge_w(b, GE_MULTI, GM_MIN_CNT | (h - 1));
+    ge_w(b, GE_CMD, CMD_FILL | CMD_XPOS | CMD_YPOS | CMD_CPU);
+    /* the data goes through the command FIFO: room for 8 more is made
+     * sure of before every 8 bytes */
+    for (r = 0, n = 0; r < h; r++, src += mod)
+        for (k = 0; k < rb; k++) {
+            if (!(n++ & 7)) {
+                ULONG t = 0;
+                while (inb(b, GE_STAT) & 0x01)
+                    if (++t >= 2000000) {
+                        b->flags |= PBF_ACCEL_BROKEN;
+                        return PR_FAILED;
+                    }
+            }
+            outb(b, GE_PIX, src[k]);
+        }
+    if (!ge_idle(b))
+        return PR_FAILED;
+    ge_w(b, GE_MULTI, GM_PIXCNTL);       /* fills, copies, lines: foreground mix */
+    /* JAM2 an overwrite, JAM1 writes only the foreground: PrismD can
+     * draw either again on the CPU */
+    return PR_DONE;
+}
+
+static const struct PrismOps s3_ops = {
+    .fill = s3_fill, .copy = s3_copy, .expand = s3_expand, .line = s3_line
+};
 
 /* ---- the ViRGE's drawing engine (§9.4) ------------------------------------
  *

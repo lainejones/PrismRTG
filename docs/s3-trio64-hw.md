@@ -287,6 +287,37 @@ come into it.
 * Register `$D` holds 1 MB base offsets for source and destination
   (`vid_s3.cpp` 1828-1838); the driver keeps them 0.
 
+### 8.1 Lines
+
+Command `$2xxx` draws a Bresenham line from the current X, Y (`$86E8`,
+`$82E8`). Bit 5 = X counts up, bit 6 = Y is the long axis, bit 7 = Y
+counts up; `$96E8` is the length along the long axis, L, and L + 1 pixels
+are drawn, both ends included. After each pixel the engine adds the
+diagonal step (`$8EE8`) to the error term (`$92E8`) and steps the short
+axis as well when the error term is >= 0, otherwise it adds the axial
+step (`$8AE8`). All three are 14-bit two's complement. With S the short
+delta: axial 2S, diagonal 2S - 2L, error term 2S - L gives PrismD's own
+rule (after i steps the short axis has moved round(i x S / L), halves
+rounded up, from the starting end; checked for every L up to 600).
+(`vid_s3.cpp` 255-312, 1896-2030; Amiberry's 86Box copy steps on >= 0 for
+the Amiga drivers too.)
+
+### 8.2 Colour expansion (text)
+
+With pixel control (`$BEE8` index `$A`) bits 7-6 = 10, a rectangle fill
+takes its mix per pixel from bits the CPU sends: 1 the foreground mix,
+0 the background mix (`$B6E8`; source 0 = the background colour `$A2E8`,
+operation 3 = the destination left alone, 7 = the source). Command bit 8
+makes the fill wait for the data; bits 10-9 = 0 take it 8 bits at a time
+from the pixel transfer port `$E2E8`, the leftmost pixel in bit 7, as in
+an Amiga template. Each row starts with a new byte; the bits left over at
+its end are dropped (`vid_s3.cpp` 557-592, 2041-2120). The data goes
+through the command FIFO: the status bit 0 at `$9AE8` is set while fewer
+than 8 entries are free (X.org's `WaitQueue(8)`; the emulator sets the
+low byte only when the FIFO is full), so the driver checks it before
+every 8 bytes.
+The pixel control goes back to 0 (foreground mix always) afterwards.
+
 ## 9. The ViRGE (86C325) and ViRGE/DX, /GX (86C375, 86C385)
 
 The same driver takes these cards: PCI device `$5631` (ViRGE) and `$8A01`
@@ -432,8 +463,7 @@ memory clock with the chip's own counter (SR14, SR16/SR17; ViRGE book
 
 ## 10. Not used yet
 
-* The engine's lines, pattern fills and colour expansion (text) with data
-  from the CPU through `$E2E8`.
+* The engine's pattern fills, and short-stroke vectors (`$9EE8`).
 * The 64x64 sprite (CR45-CR4F; `vid_s3.cpp` 1120-1163): it has two
   colours, PrismD's pointer three.
 * 8-bit pixels two a clock for more than 80 MHz (§4).
