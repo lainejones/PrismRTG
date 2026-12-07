@@ -223,6 +223,42 @@ of this port turns on the `$A0000` register window and must stay clear
 The Trio64's own DAC through the plain VGA ports, 6 bits a colour
 (`vid_s3.cpp` 1028-1031: no external RAMDAC on a Trio).
 
+### 5.1 The hardware sprite
+
+The Trio64's 64x64 sprite is the mouse pointer. Sources: p96drivers'
+`chip_s3trio64.cpp`, NetBSD's `grf_cv.c` (for facts only) and Amiberry's
+`vid_s3.cpp`.
+
+* The image is 1 KB, on a 1 KB boundary: 64 rows of 4 pairs of 16-bit
+  words, an AND mask and an XOR mask. With CR55 bit 4 clear, each pixel is:
+
+  | AND | XOR | |
+  |---|---|---|
+  | 0 | 0 | background colour |
+  | 0 | 1 | foreground colour |
+  | 1 | 0 | transparent |
+  | 1 | 1 | inverted screen |
+
+  That is one colour less than an Amiga pointer. P96 inverts the screen for
+  the second pointer colour, which makes it almost invisible on mid grey.
+  This driver merges the two most similar colours instead.
+* NetBSD warns that writing to the image while it is visible can crash a
+  Trio64. The driver keeps two images at the end of video memory, and only
+  writes to the hidden one.
+
+| Register | |
+|---|---|
+| CR45 bit 0 | sprite on; reading CR45 also restarts CR4A and CR4B at the low byte |
+| CR46, CR47 | X position, high and low byte |
+| CR48, CR49 | Y position, high and low byte; write CR48 last |
+| CR4A, CR4B | foreground and background colour: a pixel in the screen's format, low byte first, or a pen number at 8 bits |
+| CR4C, CR4D | address of the image, in KB |
+| CR4E, CR4F | first column and row of the image to show |
+
+In the doubled modes (320x200, 320x240) the driver leaves the sprite off and
+PrismD draws the pointer. Amiberry doubles the pixels of these modes but not
+the sprite's X position, and they're untested on a real Trio64.
+
 ## 6. Monitor power
 
 SRD bits 5-4 control HSYNC and bits 7-6 VSYNC (01 = held low); SR1 bit 5
@@ -464,7 +500,6 @@ memory clock with the chip's own counter (SR14, SR16/SR17; ViRGE book
 ## 10. Not used yet
 
 * The engine's pattern fills, and short-stroke vectors (`$9EE8`).
-* The 64x64 sprite (CR45-CR4F; `vid_s3.cpp` 1120-1163): it has two
-  colours, PrismD's pointer three.
+* The ViRGE's sprite.
 * 8-bit pixels two a clock for more than 80 MHz (§4).
 * Line compare for a split screen.

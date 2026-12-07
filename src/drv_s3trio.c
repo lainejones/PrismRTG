@@ -24,8 +24,8 @@
  * Only I/O ports and the frame buffer are used. The chip's enhanced
  * registers in the old VGA memory window ($A8000), which the bridges do
  * not all pass on, are not: the drawing engine is driven through its
- * 8514-style I/O ports instead (fills, copies, lines and text; §8). No
- * sprite yet.
+ * 8514-style I/O ports instead (fills, copies, lines and text; §8). The
+ * Trio64's sprite is the pointer (section 5.1).
  *
  * The ViRGE (§9) is the same VGA core with another clock range, 32-bit
  * pixels only through its "streams" processor, and a drawing engine that
@@ -139,6 +139,12 @@ static struct Library *OpenPciBase;
                                        at a time (bus size 0)             */
 #define GE_MAX     4095             /* 12-bit coordinates                 */
 
+/* the sprite (section 5.1) */
+#define SPRITE_WORDS  (64 * 64 / 16)    /* size of each mask              */
+#define SPRITE_BYTES  1024          /* size and alignment of an image     */
+#define SPRITE_FG     0x4a          /* CRTC registers: the two colours    */
+#define SPRITE_BG     0x4b
+
 /* ---- ViRGE memory-mapped registers (§9): 32 bits, little-endian, at
  * BAR 0 + 16 MB ---------------------------------------------------------- */
 #define V_MMIO_OFFSET  0x01000000UL
@@ -211,6 +217,9 @@ struct S3Priv {
     ULONG  gePitch;           /* the engine's row length, bytes (0: not set) */
     UBYTE  geBpp;             /* and its bytes per pixel                   */
     UBYTE  geMix;             /* the foreground mix it holds (0: unknown)  */
+    UBYTE  format;            /* pixel format of the mode (PF_*)           */
+    ULONG  sprite;            /* VRAM offset of the two sprite images      */
+    UBYTE  spriteShown;       /* which one is visible (0 or 1)             */
     UBYTE  chip;              /* CHIP_*                                    */
     BOOL   streams;           /* ViRGE: the mode is shown by the streams
                                  processor (32-bit pixels)                 */
@@ -655,8 +664,18 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
     if (!(t = s3_check(b, m, &bpp, &scratch)))
         return FALSE;
     p->bpp = bpp;
+    p->format = m->format;
 
     s3_wake(b);
+    /* no hardware sprite in the doubled modes: Amiberry shows it in the
+     * wrong place, and they're untested on a real Trio64 */
+    if (p->chip == CHIP_TRIO64) {
+        if (t->dbl) {
+            b->flags &= ~PBF_HW_CURSOR;
+            wcrt(b, 0x45, 0x00);
+        } else
+            b->flags |= PBF_HW_CURSOR;
+    }
     wseq(b, 0x01, 0x21);                          /* screen off           */
     wseq(b, 0x00, 0x01);                          /* synchronous reset    */
     /* colour I/O, RAM on, the PLL's clock (bits 3-2 = 11), sync polarity
@@ -1204,6 +1223,114 @@ static void s3_SetPalette(struct PrismBoard *b, UWORD first, UWORD count, const 
     }
 }
 
+/* Set one of the Trio64 sprite's two colours to pointer colour 1-3. The register
+ * takes a pixel in the screen's format: at 8 bits, pen 17-19. */
+static void sprite_colour(struct PrismBoard *b, UBYTE reg, UBYTE pen, const UBYTE *rgb)
+{
+    struct S3Priv *p = b->priv;
+    const UBYTE *c = rgb + (pen - 1) * 3;
+    ULONG v;
+
+    switch (p->format) {
+    case PF_RGB555LE: v = ((c[0] >> 3) << 10) | ((c[1] >> 3) << 5) | (c[2] >> 3); break;
+    case PF_RGB565LE: v = ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3); break;
+    case PF_BGRA32:   v = ((ULONG)c[0] << 16) | (c[1] << 8) | c[2]; break;
+    default:          v = (16 + pen) * 0x010101UL; break;
+    }
+    (void)rcrt(b, 0x45);                 /* start with the low byte */
+    wcrt(b, reg, v & 0xff);
+    wcrt(b, reg, (v >> 8) & 0xff);
+    wcrt(b, reg, v >> 16);
+}
+
+static ULONG colour_distance(const UBYTE *rgb, UBYTE pen1, UBYTE pen2)
+{
+    const UBYTE *c1 = rgb + (pen1 - 1) * 3, *c2 = rgb + (pen2 - 1) * 3;
+    LONG dr = c1[0] - c2[0], dg = c1[1] - c2[1], db = c1[2] - c2[2];
+
+    return dr * dr + dg * dg + db * db;
+}
+
+/* The hardware sprite has only two colours, but Amiga pointers have three:
+ * merge the two that look most alike. (The sprite can also invert the
+ * background, but that makes it invisible on grey.)
+ *
+ * Writing to a visible sprite image can crash a Trio64, so keep two images:
+ * update the hidden one, then swap them. */
+static void s3_CursorImage(struct PrismBoard *b, const UBYTE *img, const UBYTE *rgb)
+{
+    static UWORD plane0[SPRITE_WORDS], plane1[SPRITE_WORDS];
+    struct S3Priv *p = b->priv;
+    UBYTE shown = p->spriteShown ^ 1;
+    ULONG offset = p->sprite + shown * SPRITE_BYTES;
+    volatile UWORD *d = (volatile UWORD *)(b->vram + offset);
+    UWORD only1 = 0, only2 = 0, both = 0;    /* nonzero if colour 1, 2, 3 is used */
+    UBYTE bg = 1, fg = 2;                    /* the two colours to show      */
+    BOOL fg2 = TRUE, fg3 = TRUE;             /* show colour 2, 3 as fg or bg */
+    UWORD i, k;
+
+    for (i = 0; i < SPRITE_WORDS; i++) {
+        UWORD w0 = 0, w1 = 0;
+        for (k = 0; k < 16; k++) {
+            UBYTE pen = *img++;
+            w0 = (w0 << 1) | (pen & 1);
+            w1 = (w1 << 1) | ((pen >> 1) & 1);
+        }
+        plane0[i] = w0;
+        plane1[i] = w1;
+        only1 |= w0 & ~w1;
+        only2 |= w1 & ~w0;
+        both  |= w0 & w1;
+    }
+
+    if (!only1) {                            /* colours 2 and 3 only */
+        bg = 2;
+        fg = 3;
+        fg2 = FALSE;
+    } else if (!only2) {                     /* 1 and 3 only */
+        fg = 3;
+    } else if (both) {
+        ULONG d12 = colour_distance(rgb, 1, 2);
+        ULONG d13 = colour_distance(rgb, 1, 3);
+        ULONG d23 = colour_distance(rgb, 2, 3);
+
+        if (d12 <= d13 && d12 <= d23) {      /* 2 looks like 1 */
+            fg = 3;
+            fg2 = FALSE;
+        } else if (d13 <= d23)               /* 3 looks like 1 */
+            fg3 = FALSE;
+    }
+
+    for (i = 0; i < SPRITE_WORDS; i++) {
+        UWORD w0 = plane0[i], w1 = plane1[i];
+
+        *d++ = ~(w0 | w1);                   /* AND mask: 1 = transparent    */
+        *d++ = (fg2 ? w1 & ~w0 : 0) |        /* XOR mask: 1 = fg, 0 = bg     */
+               (fg3 ? w1 & w0 : 0);
+    }
+    sprite_colour(b, SPRITE_BG, bg, rgb);
+    sprite_colour(b, SPRITE_FG, fg, rgb);
+    wcrt(b, 0x4c, (offset >> 18) & 0x0f);
+    wcrt(b, 0x4d, (offset >> 10) & 0xff);
+    p->spriteShown = shown;
+}
+
+static void s3_CursorShow(struct PrismBoard *b, BOOL on)
+{
+    mcrt(b, 0x45, 0x01, on ? 0x01 : 0x00);
+}
+
+/* Writing CR48 makes the new position take effect, so do it last. */
+static void s3_CursorMove(struct PrismBoard *b, WORD x, WORD y)
+{
+    wcrt(b, 0x46, (x >> 8) & 0x07);
+    wcrt(b, 0x47, x & 0xff);
+    wcrt(b, 0x49, y & 0xff);
+    wcrt(b, 0x4e, 0x00);                 /* no offset into the image */
+    wcrt(b, 0x4f, 0x00);
+    wcrt(b, 0x48, (y >> 8) & 0x07);
+}
+
 /* STATUS1 bit 3 is set during vertical retrace. Bounded both ways, so a
  * card that is not scanning cannot hang the caller. */
 static void s3_WaitVBlank(struct PrismBoard *b)
@@ -1237,6 +1364,8 @@ static void s3_Shutdown(struct PrismBoard *b)
     if (p->bpp) {
         wseq(b, 0x08, 0x06);
         mseq(b, 0x01, 0x20, 0x20);
+        if (b->flags & PBF_HW_CURSOR)
+            s3_CursorShow(b, FALSE);
         if (p->streams) {
             wcrt(b, 0x67, 0x00);
             p->streams = FALSE;
@@ -1419,6 +1548,15 @@ static BOOL s3_probe(struct PrismBoard *b)
     b->maxWidth  = 1280;
     b->maxHeight = 1024;
 
+    if (p->chip == CHIP_TRIO64) {
+        /* reserve the end of VRAM for the sprite images */
+        b->vramSize   -= 2 * SPRITE_BYTES;
+        p->sprite      = b->vramSize;
+        b->flags      |= PBF_HW_CURSOR;
+        b->cursorImage = s3_CursorImage;
+        b->cursorShow  = s3_CursorShow;
+        b->cursorMove  = s3_CursorMove;
+    }
     b->setMode         = s3_SetMode;
     b->checkMode       = s3_CheckMode;
     b->setDisplayStart = s3_SetDisplayStart;
