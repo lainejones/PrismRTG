@@ -8,11 +8,11 @@ struct PrismBoard board;
 struct SignalSemaphore lock;
 struct GfxBase *GfxBase=NULL; /* not common: keeps libnix from auto-opening it */
 struct PrismCard cards[MAX_CARDS] = { { &board, 0, 0 } }; /* textBad 0: no depth failed */
-static ULONG hw_calls;
+static ULONG hw_calls,hw_fill_colour;
 static enum PrismResult outcome=PR_FAILED;
 void dbg(const char *fmt,...) { (void)fmt; } /* PrismD's debug log */
 enum PrismResult pbm_hw_fill(struct PBitMap *p,UBYTE b,UWORD x,UWORD y,UWORD w,UWORD h,ULONG c)
-{ (void)b;(void)w;(void)h;(void)c;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;return outcome; }
+{ (void)w;(void)h;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;if(b==3)hw_fill_colour=c;return outcome; }
 enum PrismResult pbm_hw_copy(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h)
 { (void)s;(void)sx;(void)sy;(void)w;(void)h;d->pix[dy*d->bpr+dx*d->bpp]=0xee;hw_calls++;return outcome; }
 enum PrismResult pbm_hw_rop(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt)
@@ -34,7 +34,7 @@ int main(void)
     struct PrismOps ops={0};ULONG i,before;
     /* The mocks replace hardware submission after the same render guards. */
     ops.fill=(void *)1;ops.copy=(void *)1;ops.line=(void *)1;ops.expand=(void *)1;
-    board.ops=&ops;board.flags=PBF_BLIT_32;
+    board.ops=&ops;board.opsSize=sizeof(ops);board.flags=PBF_BLIT_24|PBF_BLIT_32;
     p.pix=pixels;p.w=64;p.h=8;p.bpr=64;p.bpp=1;p.fmt=PF_CLUT8;p.inVram=TRUE;
     p.card=&cards[0];p.bd=&board;
     memset(pixels,0x53,sizeof(pixels));
@@ -56,10 +56,30 @@ int main(void)
             }
         }
     }
-    outcome=PR_FAILED;p.bpp=3;p.fmt=PF_RGB24;p.bpr=64*3;
+    outcome=PR_FAILED;p.bpp=3;p.fmt=PF_BGR24;p.bpr=64*3;
+    {
+        static ULONG tab[256];
+        tab[17]=0x123456; p.rgbTab=tab;
+    }
     memset(pixels,0x53,sizeof(pixels));
+    before=hw_calls;
+    assert(BOARD_CAN(p.bd,fill) && (p.bd->flags&PBF_BLIT_24) && p.inVram);
     fill(&p,0,0,63,7,17,255,FALSE);
-    for(i=0;i<64*8*3;i++)assert(pixels[i]==17);
+    assert(hw_calls>before && hw_fill_colour==0x563412);
+    for(i=0;i<64*8;i++)
+        assert(pixels[i*3]==0x56 && pixels[i*3+1]==0x34 && pixels[i*3+2]==0x12);
+    p.rgbTab=NULL;
+    {
+        UBYTE src24[12]={1,2,3,4,5,6,7,8,9,10,11,12};
+        UBYTE dst24[12]={13,14,15,16,17,18,19,20,21,22,23,24};
+        struct PBitMap sp={0},dp={0};
+        struct Surf s={src24,12,3,NULL,NULL,PF_RGB24,NULL,4,1,&sp};
+        struct Surf d={dst24,12,3,NULL,NULL,PF_RGB24,NULL,4,1,&dp};
+        sp.bd=dp.bd=&board;sp.inVram=dp.inVram=TRUE;
+        blit(&s,0,0,&d,0,0,4,1,0x66,255);
+        for(i=0;i<sizeof(dst24);i++)
+            assert(dst24[i]==(src24[i]^((UBYTE)(i+13))));
+    }
     p.bpp=1;p.fmt=PF_CLUT8;p.bpr=64;
     before=hw_calls;rp.DrawMode=COMPLEMENT;
     memset(pixels,0x53,sizeof(pixels));

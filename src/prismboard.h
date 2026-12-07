@@ -67,8 +67,9 @@ struct PrismMode {
                                 driver that cannot refuses in checkMode */
 };
 
-/* Board flags (bits 0-2 and 4 are free; what a board can draw is
+/* Board flags (bits 0-1 and 4 are free; what a board can draw is
  * whatever its PrismOps provide) */
+#define PBF_BLIT_24       (1UL << 2)  /* fill takes 3-byte pixels       */
 #define PBF_HW_CURSOR     (1UL << 3)  /* cursorImage/Show/Move work      */
 #define PBF_BLIT_32       (1UL << 5)  /* fill + expand take 4-byte pixels */
 #define PBF_SHADOW        (1UL << 6)  /* CPU access goes through read/write */
