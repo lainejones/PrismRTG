@@ -102,7 +102,7 @@ int main(void)
     ULONG k,n=0,dec=0;
     fakeBlitter=1;
     assert(mm_probe(&b));
-    b.vramSize=MM_FAKE_SIZE;
+    assert(b.vramSize==MM_FAKE_SIZE-MM_STAGE_SIZE);
     board_defaults(&b);
     assert(b.ops==&mm_ops&&(b.flags&PBF_BLIT_24)&&(b.flags&PBF_BLIT_32)&&
            b.ops->fill&&b.ops->copy&&
@@ -152,6 +152,11 @@ int main(void)
                             0x112233,0xaabbcc,TRUE)==PR_DONE);
         rexpand(&text,5,2,17,4,tmpl,5,0x112233,0xaabbcc,TRUE);
         stage_expected();
+        /* Contiguous template (mod == rb) opaque expansion */
+        assert(board_expand(&b,&text,2,6,16,4,tmpl,2,
+                            0x445566,0x778899,FALSE)==PR_DONE);
+        rexpand(&text,2,6,16,4,tmpl,2,0x445566,0x778899,FALSE);
+        stage_expected();
         assert(board_planar(&b,&planar,&deep,0,0,2,3,13,4,0xc0,0xff)==PR_DONE);
         rplanar(&planar,&deep,0,0,2,3,13,4); stage_expected();
 
@@ -181,9 +186,11 @@ int main(void)
 
         /* 8-plane, 24-bit conversion must stage all 256 right-aligned entries. */
         {
-            static UBYTE planes[8][4]={
-                {1,2,4,8},{2,4,8,16},{4,8,16,32},{8,16,32,64},
-                {16,32,64,128},{32,64,128,1},{64,128,1,2},{128,1,2,4}
+            static UBYTE planes[8][8]={
+                {1,2,4,8,16,32,64,128},{2,4,8,16,32,64,128,1},
+                {4,8,16,32,64,128,1,2},{8,16,32,64,128,1,2,4},
+                {16,32,64,128,1,2,4,8},{32,64,128,1,2,4,8,16},
+                {64,128,1,2,4,8,16,32},{128,1,2,4,8,16,32,64}
             };
             static ULONG colors256[256];
             struct PrismSurface d24={
@@ -199,13 +206,54 @@ int main(void)
             assert(pal[1]==0x00030201UL);
             rplanar(&p24,&d24,0,0,1,2,13,4); stage_expected();
         }
+
+        /* Unaligned sx (both tail_next false and true), NULL and -1 planes. */
+        {
+            static UBYTE up0[16]={0xa5,0x3c,0x91,0x5e, 0x11,0x22,0x33,0x44,
+                                  0xf0,0x0f,0x81,0x7e, 0x55,0xaa,0x01,0x80};
+            static UBYTE up1[16]={0x5a,0xc3,0x6e,0xa1, 0xee,0xdd,0xcc,0xbb,
+                                  0x0f,0xf0,0x7e,0x81, 0xaa,0x55,0xfe,0x7f};
+            struct PrismSurface d16={
+                b.vram,0x5000,0x1800,128,64,32,PF_RGB565LE,2,PSF_VRAM
+            };
+            struct PrismPlanar pu={&bm,colours,pens};
+            UWORD sx, w;
+            memset(&bm,0,sizeof(bm));
+            bm.BytesPerRow=4; bm.Rows=4; bm.Depth=4;
+            bm.Planes[0]=up0; bm.Planes[1]=NULL;
+            bm.Planes[2]=up1; bm.Planes[3]=(PLANEPTR)-1;
+            for(sx=1;sx<8;sx++) for(w=1;w<=17;w+=4){
+                assert(board_planar(&b,&pu,&d16,sx,0,2,1,w,4,0xc0,0xff)==PR_DONE);
+                rplanar(&pu,&d16,sx,0,2,1,w,4); stage_expected();
+            }
+            /* Byte-aligned sx == 0 with BytesPerRow > rb (interleaved/wider source) */
+            assert(board_planar(&b,&pu,&d16,0,0,2,1,13,4,0xc0,0xff)==PR_DONE);
+            rplanar(&pu,&d16,0,0,2,1,13,4); stage_expected();
+        }
+
+        /* Multi-tile planar blit (h > tile in MM_STAGE_SIZE = 8192). */
+        {
+            static UBYTE tile_plane[32*35];
+            struct PrismSurface d16={
+                b.vram,0x1000,0x5000,512,256,35,PF_RGB565LE,2,PSF_VRAM
+            };
+            struct PrismPlanar pm={&bm,colours,pens};
+            UWORD i;
+            for(i=0;i<sizeof(tile_plane);i++) tile_plane[i]=(UBYTE)(i*37+11);
+            memset(&bm,0,sizeof(bm));
+            bm.BytesPerRow=32; bm.Rows=35; bm.Depth=8;
+            for(i=0;i<8;i++)
+                bm.Planes[i]=(i==1)?NULL:(i==6)?(PLANEPTR)-1:tile_plane;
+            assert(board_planar(&b,&pm,&d16,0,0,0,0,256,35,0xc0,0xff)==PR_DONE);
+            rplanar(&pm,&d16,0,0,0,0,256,35); stage_expected();
+        }
     }
     /* random fills and copies, every depth, within and between surfaces */
     for(k=0;k<3000;k++){
         int f=rnd(4); UBYTE p=bpp[f];
         UWORD wd=8+rnd(120),ht=2+rnd(60),pitch=wd*p+rnd(3)*4;
         ULONG alloc=(ULONG)pitch*ht;
-        struct PrismSurface s={b.vram,rnd(MM_FAKE_SIZE-alloc),alloc,pitch,wd,ht,fmt[f],p,PSF_VRAM};
+        struct PrismSurface s={b.vram,rnd(b.vramSize-alloc),alloc,pitch,wd,ht,fmt[f],p,PSF_VRAM};
         struct PrismSurface d=s;
         UWORD w=1+rnd(wd),h=1+rnd(ht),x=rnd(wd-w+1),y=rnd(ht-h+1);
         enum PrismResult r;
@@ -216,7 +264,7 @@ int main(void)
             if(r==PR_DONE) rfill(&d,x,y,w,h,c);
         }else{
             UWORD sx=rnd(wd-w+1),sy=rnd(ht-h+1);
-            if(rnd(2)) d.offset=rnd(MM_FAKE_SIZE-alloc);   /* another surface */
+            if(rnd(2)) d.offset=rnd(b.vramSize-alloc);     /* another surface */
             r=board_copy(&b,&s,&d,sx,sy,x,y,w,h);
             if(r==PR_DONE) rcopy(&s,&d,sx,sy,x,y,w,h);
         }
@@ -239,10 +287,19 @@ int main(void)
         assert(board_copy(&b,&s,&t,0,0,0,0,64,64)==PR_DECLINED);
         u.flags=0;
         assert(board_fill(&b,&u,0,0,64,64,1)==PR_DECLINED);
-        u=s; u.offset=0x8000; u.format=PF_RGB565LE; u.bpp=2; u.width=128;
+        u=s; u.offset=0x5000; u.allocation=0x4000; u.format=PF_RGB565LE; u.bpp=2; u.width=128;
         assert(board_copy(&b,&s,&u,0,0,0,0,64,64)==PR_DECLINED);
         u=s; u.pitch=16380; u.width=16380; u.height=1; u.allocation=16380; u.offset=0x8000;
         assert(board_fill(&b,&u,0,0,16380,1,1)==PR_DECLINED);       /* > 16376 bytes */
+        /* Line delta past hardware +/-4095 limit and template width*bpp > bltMaxW */
+        {
+            static UBYTE big_tmpl[512];
+            struct PrismSurface wide={b.vram,0,5000,5000,5000,1,PF_CLUT8,1,PSF_VRAM};
+            struct PrismSurface wide32={b.vram,0,16380,16380,4095,1,PF_BGRA32,4,PSF_VRAM};
+            assert(board_line(&b,&wide,0,0,4096,0,1)==PR_DECLINED);
+            assert(board_line(&b,&wide,4096,0,-4096,0,1)==PR_DECLINED);
+            assert(board_expand(&b,&wide32,0,0,4095,1,big_tmpl,512,1,0,FALSE)==PR_DECLINED);
+        }
         same();
     }
     /* A fill advertised without copy must not modify a 24-bit destination. */
@@ -254,13 +311,18 @@ int main(void)
         same();
         priv.bltCaps=caps;
     }
-    /* a blitter that never finishes: failed, and then the CPU does it all */
+    /* a blitter that never finishes: the driver itself marks acceleration
+     * broken on timeout, and later calls decline without spinning again */
     {
         struct PrismSurface s={b.vram,0,0x8000,256,256,64,PF_CLUT8,1,PSF_VRAM};
         fakeBlitter=0;
+        assert(b.ops->copy(&b,&s,&s,0,0,0,8,256,8)==PR_FAILED);
+        assert(b.flags&PBF_ACCEL_BROKEN);
+        assert((REG(R_BLT_STAT)&BLT_STATUS_BUSY)==0);
+        assert(b.ops->fill(&b,&s,0,0,256,8,1)==PR_DECLINED);
+        b.flags&=~PBF_ACCEL_BROKEN;
         assert(board_copy(&b,&s,&s,0,0,0,8,256,8)==PR_FAILED);
         assert((b.flags&PBF_ACCEL_BROKEN)&&b.faults==1);
-        assert((REG(R_BLT_STAT)&BLT_STATUS_BUSY)==0);
         assert(board_fill(&b,&s,0,0,256,8,1)==PR_DECLINED);
     }
     b.shutdown(&b);

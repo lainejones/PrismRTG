@@ -8,7 +8,7 @@ struct PrismBoard board;
 struct SignalSemaphore lock;
 struct GfxBase *GfxBase=NULL; /* not common: keeps libnix from auto-opening it */
 struct PrismCard cards[MAX_CARDS] = { { &board, 0, 0 } }; /* textBad 0: no depth failed */
-static ULONG hw_calls,hw_fill_colour;
+static ULONG hw_calls,hw_fill_colour,hw_line_colour,hw_expand_fg,hw_expand_bg;
 static enum PrismResult outcome=PR_FAILED;
 void dbg(const char *fmt,...) { (void)fmt; } /* PrismD's debug log */
 enum PrismResult pbm_hw_fill(struct PBitMap *p,UBYTE b,UWORD x,UWORD y,UWORD w,UWORD h,ULONG c)
@@ -18,9 +18,9 @@ enum PrismResult pbm_hw_copy(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD 
 enum PrismResult pbm_hw_rop(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt)
 { (void)s;(void)d;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mt;return PR_DECLINED; } /* the CPU path is what this test replays */
 enum PrismResult pbm_hw_line(struct PBitMap *p,WORD x,WORD y,WORD dx,WORD dy,ULONG c)
-{ (void)dx;(void)dy;(void)c;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;return outcome; }
+{ (void)dx;(void)dy;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;if(p->bpp==3)hw_line_colour=c;return outcome; }
 enum PrismResult pbm_hw_expand(struct PBitMap *p,UWORD x,UWORD y,UWORD w,UWORD h,const UBYTE *src,ULONG mod,ULONG fg,ULONG bg,BOOL tr)
-{ (void)w;(void)h;(void)src;(void)mod;(void)fg;(void)bg;(void)tr;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;return outcome; }
+{ (void)w;(void)h;(void)src;(void)mod;(void)tr;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;if(p->bpp==3){hw_expand_fg=fg;hw_expand_bg=bg;}return outcome; }
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *s,struct PBitMap *p,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt,UBYTE mask)
 { (void)s;(void)p;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mt;(void)mask;return PR_DECLINED; }
 enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *s,struct PBitMap *p,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mask,const UBYTE *m,ULONG mb)
@@ -59,7 +59,7 @@ int main(void)
     outcome=PR_FAILED;p.bpp=3;p.fmt=PF_BGR24;p.bpr=64*3;
     {
         static ULONG tab[256];
-        tab[17]=0x123456; p.rgbTab=tab;
+        tab[17]=0x123456; tab[19]=0xabcdef; p.rgbTab=tab;
     }
     memset(pixels,0x53,sizeof(pixels));
     before=hw_calls;
@@ -68,6 +68,23 @@ int main(void)
     assert(hw_calls>before && hw_fill_colour==0x563412);
     for(i=0;i<64*8;i++)
         assert(pixels[i*3]==0x56 && pixels[i*3+1]==0x34 && pixels[i*3+2]==0x12);
+    /* 24-bit line and template paths gated on PBF_BLIT_24 */
+    memset(pixels,0x53,sizeof(pixels));
+    rp.Mask=255; rp.FgPen=17; rp.BgPen=19; rp.DrawMode=JAM2;
+    before=hw_calls;
+    line_cb(&p,0,0,63,7,0,0,&line);
+    assert(hw_calls>before && hw_line_colour==0x563412);
+    for(i=0;i<64;i++)
+        assert(pixels[i*3]==0x56 && pixels[i*3+1]==0x34 && pixels[i*3+2]==0x12);
+    memset(pixels,0x53,sizeof(pixels));
+    before=hw_calls;
+    tmpl_cb(&p,0,0,7,7,0,0,&text);
+    assert(hw_calls>before && hw_expand_fg==0x563412 && hw_expand_bg==0xefcdab);
+    for(i=0;i<8;i++){
+        UBYTE *row=pixels+i*p.bpr;
+        assert(row[0]==0x56 && row[1]==0x34 && row[2]==0x12);
+        assert(row[3]==0xef && row[4]==0xcd && row[5]==0xab);
+    }
     p.rgbTab=NULL;
     {
         UBYTE src24[12]={1,2,3,4,5,6,7,8,9,10,11,12};
