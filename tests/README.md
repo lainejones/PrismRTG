@@ -37,6 +37,7 @@ one of these files, the test needs a matching stub.
 | `render_replay.c` | `render.c` fill/line/template/blit: CPU replay after a failed or retried hardware op, read-modify-write guards |
 | `damage.c` | `changed_span` (shadow damage spans) |
 | `shadow_upload.c` | `bitmap.c` shadow uploads racing a writer, partial-write failure, readback, eviction to fast RAM and back, low memory |
+| `friend_bitmaps.c` | `bitmap.c` `AllocBitMap` with a Prism friend: shallower than the friend (Viaduct's 1-plane font) goes to graphics.library as a standard planar bitmap; the friend's depth, deeper, or `BMF_MINPLANES` is chunky in the friend's format |
 | `pointer_mode.c` | `pointer.c`: hardware cursor used or dropped per mode |
 | `presentation.c` | `present.c` + `pointer.c`: no composition for the pointer alone, PIP/dragging composition, shadow-mode in-place scanout, split screens, the cursor on a span screen, damage-only writes, allocation/upload failure keeps the hardware sprite, software sprite with save-under, CLUT remapping |
 | `driver_module.c` | Driver module request: ABI, size, board layout and ops ABI mismatches are rejected |
