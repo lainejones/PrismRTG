@@ -307,10 +307,12 @@ the Amiga drivers too.)
 With pixel control (`$BEE8` index `$A`) bits 7-6 = 10, a rectangle fill
 takes its mix per pixel from bits the CPU sends: 1 the foreground mix,
 0 the background mix (`$B6E8`; source 0 = the background colour `$A2E8`,
-operation 3 = the destination left alone, 7 = the source). Command bit 8
-makes the fill wait for the data; bits 10-9 = 0 take it 8 bits at a time
-from the pixel transfer port `$E2E8`, the leftmost pixel in bit 7, as in
-an Amiga template. Each row starts with a new byte; the bits left over at
+operation 3 = the destination left alone, 7 = the source). Command bit 1
+selects one CPU bit per pixel; without it, 86Box (Amiberry, newer WinUAE)
+draws only part of each byte at 16 and 32 bits. Command bit 8 makes the
+fill wait for the data; bits 10-9 = 0 take it 8 bits at a time from the
+pixel transfer port `$E2E8`, the leftmost pixel in bit 7, as in an Amiga
+template. Each row starts with a new byte; the bits left over at
 its end are dropped (`vid_s3.cpp` 557-592, 2041-2120). The data goes
 through the command FIFO: the status bit 0 at `$9AE8` is set while fewer
 than 8 entries are free (X.org's `WaitQueue(8)`; the emulator sets the
