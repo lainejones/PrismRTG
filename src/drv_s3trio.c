@@ -147,6 +147,7 @@ static struct Library *OpenPciBase;
 #define CMD_LINE   0x2011           /* Bresenham line, draw, write        */
 #define CMD_FILL   0x4011           /* rectangle, draw, write             */
 #define CMD_BLT    0xc011           /* BitBlt, draw, write                */
+#define CMD_PLANE  0x0002           /* across the plane: one CPU bit per pixel */
 #define CMD_XPOS   0x0020
 #define CMD_YMAJOR 0x0040           /* a line's long axis is Y            */
 #define CMD_YPOS   0x0080
@@ -1088,7 +1089,7 @@ static enum PrismResult s3_expand(struct PrismBoard *b, const struct PrismSurfac
     ge_w(b, GE_CUR_Y, oy);
     ge_w(b, GE_MAJ_CNT, w - 1);
     ge_w(b, GE_MULTI, GM_MIN_CNT | (h - 1));
-    ge_w(b, GE_CMD, CMD_FILL | CMD_XPOS | CMD_YPOS | CMD_CPU);
+    ge_w(b, GE_CMD, CMD_FILL | CMD_XPOS | CMD_YPOS | CMD_CPU | CMD_PLANE);
     /* the data goes through the command FIFO: room for 8 more is made
      * sure of before every 8 bytes */
     for (r = 0, n = 0; r < h; r++, src += mod)
