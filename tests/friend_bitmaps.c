@@ -60,6 +60,8 @@ void dbg(const char *fmt, ...) { (void)fmt; }
 void blit_settle(void) {}
 void mon2_mark(WORD x0, WORD y0, WORD x1, WORD y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 void sw_hide(void) {}
+volatile UBYTE swBack;
+void sw_back(void) {}
 BOOL pbm_is_shown(struct PBitMap *p) { (void)p; return FALSE; }
 void pbm_gone(struct PBitMap *p) { (void)p; }
 struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG d, ULONG f)

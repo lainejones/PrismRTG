@@ -93,6 +93,13 @@ void mon2_mark(WORD x0, WORD y0, WORD x1, WORD y1);
             sw_clear((p), (x0), (y0), (x1), (y1)); } while (0)      /* bumped when a palette changes in place */
 extern struct SignalSemaphore lock;     /* card registers, VRAM allocator,
                                            render buffers, bitmap table */
+/* Drawing took the software pointer out (sw_hit): it goes back when the
+ * outermost holder lets go of the lock, so it is gone only while something
+ * draws under it, not until PrismD's next tick (pointer.c sw_back). Every
+ * release of the lock goes through UNLOCK(). */
+extern volatile UBYTE swBack;
+void sw_back(void);
+#define UNLOCK() do { if (swBack) sw_back(); ReleaseSemaphore(&lock); } while (0)
 
 void dbg(const char *fmt, ...);
 extern UBYTE dbgOn;                     /* prefs.log: the hot paths test this before calling dbg */

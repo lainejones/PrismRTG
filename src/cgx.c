@@ -837,7 +837,7 @@ static APTR C_LockBitMapTagList(APTR bm __asm("a0"), struct TagItem *tags __asm(
      * paging) until UnLockBitMap */
     LOCK_FOR(p);
     p->locks++;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     while ((ti = NextTagItem(&tl))) {
         ULONG *v = (ULONG *)ti->ti_Data;
         if (!v)
@@ -856,7 +856,7 @@ static APTR C_LockBitMapTagList(APTR bm __asm("a0"), struct TagItem *tags __asm(
     if (p->inVram && p->bd->waitBlit) {
         LOCK_FOR(p);
         p->bd->waitBlit(p->bd);
-        ReleaseSemaphore(&lock);
+        UNLOCK();
     }
     return p;
 }
@@ -868,7 +868,7 @@ static void unlock_pbm(APTR handle)
     if (p && pbm_live(p) && p->locks)    /* (a freed handle is never read) */
         p->locks--;
     pixelGen++;                          /* ...but the client may have written them */
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 static void C_UnLockBitMap(APTR handle __asm("a0"))

@@ -1310,7 +1310,7 @@ static void mirror_tick(void)
     Permit();
     if (!open) {                          /* closed inside Intuition, past the patch */
         mirror_stop();
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         return;
     }
     vp = &mir.s->ViewPort;
@@ -1320,7 +1320,7 @@ static void mirror_tick(void)
         mir.full = TRUE;
     }
     if (!bm || bm->Depth < mir.depth) {
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         return;
     }
     if (vp->RasInfo) {
@@ -1373,7 +1373,7 @@ static void mirror_tick(void)
         }
     }
     mir.full = FALSE;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 static BOOL mon2_show(void);              /* SECONDMONITOR=MIRROR, further down */
@@ -1516,7 +1516,7 @@ static void update_display(void)
         } else
             edgeFront = -1;               /* (a span screen: the pointer just goes across) */
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 /* ---- calling the original functions -------------------------------- */
@@ -1953,21 +1953,21 @@ static void palette_one(struct ViewPort *vp, ULONG n, ULONG r, ULONG g, ULONG b)
             }
         }
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 static void palette_changed(struct ViewPort *vp)
 {
     LOCK_QUIET();
     palette_update(vp);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 static void record_vp(struct ViewPort *vp, ULONG n, ULONG r, ULONG g, ULONG b)
 {
     LOCK_QUIET();
     ps_record(ps_by_vp(vp), n, r, g, b);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 static void P_SetRGB32(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
@@ -2005,7 +2005,7 @@ static void P_LoadRGB32(struct ViewPort *vp __asm("a0"), const ULONG *t __asm("a
                     ps_record(ps, first + k, q[0], q[1], q[2]);
             }
         }
-        ReleaseSemaphore(&lock);
+        UNLOCK();
     }
     c_a0a1(o_LoadRGB32, GfxBase, vp, (APTR)t);
     {
@@ -2104,7 +2104,7 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
     LOCK();
     ps->next = pscreens;
     pscreens = ps;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     pending.ps = ps;
     return ps->pbm;
 }
@@ -2153,7 +2153,7 @@ static void pending_end(struct Screen *s, struct TagItem *tags, struct TagItem *
             LOCK();
             record_open_colours(ps, tags, ext);
             palette_update(&s->ViewPort);       /* fill a 16-bit pen table */
-            ReleaseSemaphore(&lock);
+            UNLOCK();
             dbg("  screen %lx opened by Intuition on %s, %s\n", (ULONG)s,
                 ps->mode->name, ps->pbm->inVram ? "in VRAM" : "in fast RAM");
         } else {
@@ -2184,7 +2184,7 @@ static void free_ps(struct PScreen *ps)
         cs->shownVP = NULL;
         cs->shownPbm = NULL;
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (!ps->intuitionOwns)
         pbm_free(ps->pbm);
     FreeVec(ps);
@@ -2266,7 +2266,7 @@ static struct Screen *open_prism_screen(struct ModeRec *mr, struct NewScreen *ns
     LOCK();
     ps->next = pscreens;
     pscreens = ps;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 
     /* Our size/depth/bitmap win; everything else the caller asked for
      * passes through. */
@@ -2323,7 +2323,7 @@ tags:
     LOCK();
     record_open_colours(ps, tags, ext);
     palette_update(&s->ViewPort);               /* fill a 16-bit pen table */
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     return s;
 }
 
@@ -2465,11 +2465,11 @@ static void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
         struct CardState *cs = &cst[ps->mode->card->index];
         if (cs->shown == ps && cs->shownPbm && !present_ready(ps->mode->card))
             cs->shownPbm->bd->setDisplayStart(cs->shownPbm->bd, scrolled_start(cs->shownPbm));
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         LEAVE();
         return;
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     c_a0(o_ScrollVPort, GfxBase, vp);
     LEAVE();
 }
@@ -2514,14 +2514,14 @@ static BOOL P_CloseScreen(struct Screen *s __asm("a0"))
     ps = ps_by_screen(s);
     if (s == mir.s)                      /* its planes go with it */
         mirror_stop();
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     r = c_a0(o_CloseScreen, IntuitionBase, s);
     if (r && ps) {
         /* a Workbench-style screen's record went with its bitmap (pbm_gone) */
         struct PScreen *q;
         LOCK_QUIET();
         for (q = pscreens; q && q != ps; q = q->next) ;
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (q)
             free_ps(ps);
     }
@@ -2548,7 +2548,7 @@ LONG h_ChangeVPBitMap(struct Regs *r)
     ps = ps_by_vp(vp);
     p = pbm_get(bm);
     if (!ps || !p || (p != ps->pbm && p->owner != ps)) {
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         return 0;
     }
     if (vp->RasInfo)
@@ -2556,7 +2556,7 @@ LONG h_ChangeVPBitMap(struct Regs *r)
     ps->front = (p == ps->pbm) ? NULL : p;
     if (ps == cst[ps->mode->card->index].shown && show_pbm(p) && p->bd->waitVBlank)
         p->bd->waitVBlank(p->bd);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (db) {
         if (db->dbi_DispMessage.mn_ReplyPort)
             ReplyMsg(&db->dbi_DispMessage);
@@ -2584,7 +2584,7 @@ static BOOL screen_info(struct Screen *s, struct PrismScreenInfo *info)
         info->modeID = ps->mode->id;
         ok = TRUE;
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     return ok;
 }
 
@@ -2636,7 +2636,7 @@ static void cm_one(struct ColorMap *cm, ULONG pen)
         !((ps->pal32[pen][2] ^ c[2]) & 0xf0000000UL)) {
         c[0] = ps->pal32[pen][0]; c[1] = ps->pal32[pen][1]; c[2] = ps->pal32[pen][2];
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     palette_one(cm->cm_vp, pen, c[0], c[1], c[2]);
 }
 
@@ -2680,7 +2680,7 @@ LONG h_ObtainBestPenA(struct Regs *r)
         LOCK_QUIET();
         if ((ps = ps_by_vp(cm->cm_vp)) && (ULONG)r->d[0] < 256 && !ps->palKnown[r->d[0]])
             ps_record(ps, r->d[0], cr, cg, cb);
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         cm_one(cm, r->d[0]);
     }
     return 1;
@@ -2793,7 +2793,7 @@ static LONG test_begin_on(UBYTE card, ULONG width, ULONG height, ULONG bits, ULO
         cs->curMode = NULL;
         cs->shown = NULL;
         cs->shownVP = NULL;
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (buf) FreeVec(buf);
         pbm_free(p);
         update_display();                /* whatever was evicted comes back */
@@ -2824,7 +2824,7 @@ static LONG test_begin_on(UBYTE card, ULONG width, ULONG height, ULONG bits, ULO
     if (!c->b->setMode(c->b, &m) || !pbm_upload(p)) {
         p->locks--;
         cs->curMode = NULL; cs->shown = NULL; cs->shownVP = NULL;
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         pbm_free(p); update_display();
         return PRISM_TEST_NOMODE;
     }
@@ -2848,7 +2848,7 @@ static LONG test_begin_on(UBYTE card, ULONG width, ULONG height, ULONG bits, ULO
         cs->rtgOn = TRUE;
     }
     cs->testPbm = p;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 
     if (label) {
         /* the bitmap is a Prism bitmap like any other: Text() draws in it */
@@ -2889,7 +2889,7 @@ static void test_end(void)
             any = TRUE;
         }
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     for (k = 0; k < ncards; k++)
         if (p[k])
             pbm_free(p[k]);
@@ -3685,7 +3685,7 @@ static void mon2_tick(void)
         return;
     LOCK_QUIET();
     if (mirSrc != mon2_source(NULL)) {    /* another bitmap to copy (double buffering, a span screen to front) */
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         update_display();
         return;
     }
@@ -3701,7 +3701,7 @@ static void mon2_tick(void)
         mon2Gen = paletteGen;
     }
     if (!ndr) {
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         return;
     }
     if (cards[0].b->waitBlit) cards[0].b->waitBlit(cards[0].b);
@@ -3731,7 +3731,7 @@ static void mon2_tick(void)
         }                                 /* else all of it on board 0's half */
         dr[0] = dr[--ndr];
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 /* ---- main ----------------------------------------------------------- */
@@ -3819,7 +3819,7 @@ static void edge_tick(void)
             break;
         }
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (target && idleReq) {
         /* arriving from the left: on its left edge, else its right */
         BOOL atLeft = (t == 1) != (prefs.secondLeft != 0);
@@ -3998,7 +3998,7 @@ static void power_quit(void)
 {
     LOCK_QUIET();
     power_wake();
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (!idleReq)
         return;
     idleReq->io_Command = IND_REMHANDLER;
@@ -4021,7 +4021,7 @@ static void power_tick(void)
         if (dark) {
             LOCK_QUIET();
             power_wake();
-            ReleaseSemaphore(&lock);
+            UNLOCK();
         }
         return;
     }
@@ -4033,7 +4033,7 @@ static void power_tick(void)
     if (secs - idleSecs >= (ULONG)prefs.powerSave * 60) {
         LOCK();
         power_dark();
-        ReleaseSemaphore(&lock);
+        UNLOCK();
     }
 }
 
@@ -4384,7 +4384,7 @@ int main(void)
         gels_quit();                  /* its saved backgrounds are Prism bitmaps */
         ObtainSemaphore(&lock);
         mon2_stop();                  /* the mirror's copy is one of ours too */
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (pbm_count()) {
             printf("PrismD: programs still hold %lu Prism bitmaps - close them first\n",
                    (unsigned long)pbm_count());
@@ -4472,7 +4472,7 @@ ULONG prism_board_vram(UBYTE k, ULONG *freeBytes)
     if (freeBytes) {
         LOCK_QUIET();
         *freeBytes = vram_free_bytes(&cards[k], NULL);
-        ReleaseSemaphore(&lock);
+        UNLOCK();
     }
     return cards[k].b->vramSize;
 }
@@ -4499,7 +4499,7 @@ void prism_sleep(BOOL on)
         power_dark();
     else
         power_wake();
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 BOOL prism_is_dark(void)

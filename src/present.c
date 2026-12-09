@@ -313,18 +313,18 @@ static void present_card(void)
      * are refused on one (p96.c) and dragging leaves it where it is. */
     if (front && prism_display_scroll(PC,&rx,&ry)) {
         split_try(screen,front,back,0,backTop,width,height);   /* leaves a split */
-        present_stop(PC); ReleaseSemaphore(&lock); return;
+        present_stop(PC); UNLOCK(); return;
     }
     if (!prism_dragging()) top=0;
     if (split_try(screen,front,back,top,backTop,width,height)) {
-        ReleaseSemaphore(&lock); return;
+        UNLOCK(); return;
     }
     /* The pointer alone is a software sprite (pointer.c), not a reason
      * to compose; while composing, pointer_compose draws it. */
     if (!screen || (!top && !p96_pip_active(screen))) {
-        present_stop(PC); ReleaseSemaphore(&lock); return;
+        present_stop(PC); UNLOCK(); return;
     }
-    if (!prepare(front,width,height)) { ReleaseSemaphore(&lock);return; }
+    if (!prepare(front,width,height)) { UNLOCK();return; }
 
     bs=prism_back_screen(PC,screen);
     frame.rgbTab=front->rgbTab;
@@ -369,7 +369,7 @@ static void present_card(void)
         (back && bs && p96_pip_volatile(bs));
     ptrChanged = full || (ptrHere && (px!=seenPX || py!=seenPY)) || ovY0!=seenOv0 || ovY1!=seenOv1 ||
         anyY0!=seenAny0 || anyY1!=seenAny1;
-    if (!frontChanged && !backChanged && !ptrChanged) { ReleaseSemaphore(&lock); return; }
+    if (!frontChanged && !backChanged && !ptrChanged) { UNLOCK(); return; }
     if (full) idleTicks=0;
 
     if(showBack && back->fmt==PF_CLUT8 && frame.fmt==PF_CLUT8 &&
@@ -463,7 +463,7 @@ static void present_card(void)
         seenAny0=anyY0;seenAny1=anyY1;
         seenBackMod=back ? back->modified : 0;
     } else valid=FALSE;                  /* a failed write: compose the whole next tick */
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 /* PrismD's tick: every board composes its own front screen. */
@@ -477,5 +477,5 @@ void present_tick(void)
         on_card(&cards[k]);
         present_card();
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }

@@ -248,7 +248,7 @@ static LONG P_LockBitMap(struct BitMap *bm __asm("a0"), UBYTE *buf __asm("a1"),
     p->locks++;
     if (p->inVram && p->bd->waitBlit)
         p->bd->waitBlit(p->bd);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     ri.Memory = p->pix;
     ri.BytesPerRow = p->bpr;
     ri.pad = 0;
@@ -265,7 +265,7 @@ static void P_UnlockBitMap(struct BitMap *bm __asm("a0"), LONG handle __asm("d0"
     if (p && pbm_get(bm) == p && p->locks)
         p->locks--;
     pixelGen++;                          /* ...but the client may have written them */
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 /* ---- modes ---------------------------------------------------------- */
@@ -888,7 +888,7 @@ void p96_pip_hw_tick(void)
             p->hwRetry=50;                  /* a second a frame later */
         }
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 static struct PrismPIP *pip_find(struct Window *w)
@@ -994,10 +994,10 @@ static struct Window *P_PIP_OpenTagList(struct TagItem *tags __asm("a0"))
     p->hw=pip_hw_possible(p,screen);
     LOCK();
     if (!present_reserve(p->window->WScreen)) {
-        ReleaseSemaphore(&lock);error=PIPERR_NOMEMORY;goto fail;
+        UNLOCK();error=PIPERR_NOMEMORY;goto fail;
     }
     p->next=pips;pips=p;pipGen++;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if(err)*err=0;
     return p->window;
 fail:
@@ -1032,9 +1032,9 @@ APTR p96_pip_attach(struct Window *w,struct PBitMap *source,UWORD sw,UWORD sh,LO
     p->left=left;p->top=top;p->width=-(left+right);p->height=-(top+bottom);
     p->clipwidth=sw;p->clipheight=sh;
     LOCK();
-    if(!present_reserve(w->WScreen)) { ReleaseSemaphore(&lock);FreeVec(p);return NULL; }
+    if(!present_reserve(w->WScreen)) { UNLOCK();FreeVec(p);return NULL; }
     p->next=pips;pips=p;pipGen++;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     dbg("pip: attached %lx to window %lx on screen %lx (source %ux%u fmt %u)\n",(ULONG)p,(ULONG)w,
         (ULONG)w->WScreen,source->w,source->h,source->fmt);
     return p;
@@ -1045,7 +1045,7 @@ void p96_pip_indent(APTR pip,LONG left,LONG top,LONG right,LONG bottom)
     LOCK();
     p->left=left;p->top=top;p->width=-(left+right);p->height=-(top+bottom);
     pipGen++;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 /* the window of a video layer closed (Intuition's CloseWindow): its PIP
  * leaves the list; the record stays for p96_pip_detach */
@@ -1057,7 +1057,7 @@ void p96_pip_window_gone(struct Window *w)
         if(p->window==w) { pip_hw_off(p);*link=p->next;p->window=NULL;p->next=NULL;pipGen++; }
         else link=&p->next;
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 void p96_pip_detach(APTR pip)
 {
@@ -1066,7 +1066,7 @@ void p96_pip_detach(APTR pip)
     pip_hw_off(p);
     for(link=&pips;*link && *link!=p;link=&(*link)->next);
     if(*link) { *link=p->next;pipGen++; }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if(p->source->rgbTab==p->palette) p->source->rgbTab=NULL;
     FreeVec(p);
 }
@@ -1077,17 +1077,17 @@ static BOOL P_PIP_Close(struct Window *w __asm("a0"))
     LOCK();
     for(link=&pips;*link && (*link)->window!=w;link=&(*link)->next);
     p=*link;
-    if(!p || p->source->locks) { ReleaseSemaphore(&lock);return FALSE; }
+    if(!p || p->source->locks) { UNLOCK();return FALSE; }
     pip_hw_off(p);
     *link=p->next;pipGen++;
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     CloseWindow(w);pbm_free(p->source);FreeVec(p);
     return TRUE;
 }
 static LONG P_PIP_SetTagList(struct Window *w __asm("a0"),struct TagItem *tags __asm("a1"))
 {
     struct PrismPIP *p;LONG n=0;
-    LOCK();p=pip_find(w);if(p) { n=pip_set(p,tags);pipGen++; } ReleaseSemaphore(&lock);
+    LOCK();p=pip_find(w);if(p) { n=pip_set(p,tags);pipGen++; } UNLOCK();
     return n;
 }
 static LONG P_PIP_GetTagList(struct Window *w __asm("a0"),struct TagItem *tags __asm("a1"))
@@ -1117,7 +1117,7 @@ static LONG P_PIP_GetTagList(struct Window *w __asm("a0"),struct TagItem *tags _
         }
         *dest=value;n++;
     }
-    ReleaseSemaphore(&lock);return n;
+    UNLOCK();return n;
 }
 static struct IntuiMessage *P_PIP_GetIMsg(struct MsgPort *port __asm("a0"))
 { return (struct IntuiMessage *)GetMsg(port); }
@@ -1251,7 +1251,7 @@ static LONG P_GetBoardDataTagList(ULONG boardNo __asm("d0"), struct TagItem *tag
     c = &cards[boardNo];
     LOCK_QUIET();
     freeBytes = vram_free_bytes(c, &largest);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     for (i = 1; i < RGBFB_MaxFormats; i++)
         if (rgbf2pf[i] != PF_COUNT && (c->b->formats & PF_BIT(rgbf2pf[i])))
             formats |= RGBFF(i);

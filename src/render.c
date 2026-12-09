@@ -1177,7 +1177,7 @@ static LONG foreign(LONG (*h)(struct Regs *), struct Regs *r, struct RastPort *r
     if (L) LockLayerRom(L);
     LOCK();
     if (shadowOf) {                      /* a handler calling a handler */
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (L) UnlockLayerRom(L);
         return 0;
     }
@@ -1187,7 +1187,7 @@ static LONG foreign(LONG (*h)(struct Regs *), struct Regs *r, struct RastPort *r
         shadow = pbm_new(&cards[0], w, hgt, 8, PF_CLUT8, NULL, FALSE, FALSE);   /* fast RAM */
     }
     if (!shadow) {
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (L) UnlockLayerRom(L);
         return 0;
     }
@@ -1203,7 +1203,7 @@ static LONG foreign(LONG (*h)(struct Regs *), struct Regs *r, struct RastPort *r
     for (y = 0; y < hgt; y++)
         if (shadowRows[y >> 3] & (1 << (y & 7)))
             surf_write(&d, 0, y, w, shadow->pix + (ULONG)y * shadow->bpr, 0xff);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (L) UnlockLayerRom(L);
     return res;
 }
@@ -1216,7 +1216,7 @@ void render_quit(void)
         pbm_free(shadow);
         shadow = NULL;
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 #define FOREIGN(fn, reg) do { \
@@ -1277,9 +1277,11 @@ static inline BOOL draw_lock(struct Layer *L, BOOL quick, struct PBitMap *p,
 static inline void draw_unlock(struct Layer *L, BOOL forbidden)
 {
     if (forbidden) {
+        if (swBack && !lock.ss_NestCount)  /* drew under Forbid with the lock free */
+            sw_back();
         QUICK_PERMIT();
     } else {
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (L) UnlockLayerRom(L);
         if (pointerPending)              /* a pointer move waited for us */
             pointer_catchup();
@@ -1709,7 +1711,7 @@ LONG h_SetRast(struct Regs *r)
     LOCK();
     shadow_load(p, 0, p->h - 1);
     fill(p, 0, 0, p->w - 1, p->h - 1, (UBYTE)r->d[0], 0xff, FALSE);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     return 1;
 }
 
@@ -2960,7 +2962,7 @@ LONG h_BltBitMap(struct Regs *r)
     SW_CLEAR(d.p, RW(2), RW(3), RW(2) + RW(4) - 1, RW(3) + RW(5) - 1);
     if (d.p) d.p->modified = prismActivity;
     blit(&s, RW(0), RW(1), &d, RW(2), RW(3), RW(4), RW(5), (UBYTE)r->d[6], (UBYTE)r->d[7]);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     r->d[0] = 8;
     return 1;
 }
@@ -3072,7 +3074,7 @@ LONG h_BitMapScale(struct Regs *r)
             surf_write(&d, dx0, dy0 + y, dw, rowB, 0xff);
         }
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     return 1;
 }
 
@@ -3621,7 +3623,7 @@ LONG h_ClipBlit(struct Regs *r)
             pixelGen++;
             surf_of(drp->BitMap, &d);
             clip_put(seen, &tmp, &d, dx, dy, w, h, (UBYTE)r->d[6], drp->Mask);
-            ReleaseSemaphore(&lock);
+            UNLOCK();
             if (seen) DisposeRegion(seen);
             FreeVec(tmp.pix);
         } else {
@@ -3653,7 +3655,7 @@ LONG h_ClipBlit(struct Regs *r)
             SW_CLEAR(s.p, dx + ox, dy + oy, dx + ox + w - 1, dy + oy + h - 1);
             if (s.p) s.p->modified = prismActivity;
             blit(&s, sx + ox, sy + oy, &s, dx + ox, dy + oy, w, h, (UBYTE)r->d[6], drp->Mask);
-            ReleaseSemaphore(&lock);
+            UNLOCK();
         }
         if (L) UnlockLayerRom(L);
         if (direct)

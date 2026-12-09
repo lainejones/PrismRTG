@@ -284,7 +284,7 @@ struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYT
         used++;
         p->index = slot;
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (slot == PBM_MAX)
         goto fail;
 
@@ -295,7 +295,7 @@ struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYT
         LOCK_FOR(p);
         /* vram 2 = free VRAM only (off-screen bitmaps never evict) */
         off = (vram == 2) ? vram_alloc(c,pbm_bytes(p),p->fmt,p->bpr,p->w,p->h) : vram_get(p, NULL);
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         if (off >= 0) {
             p->inVram = TRUE;
             p->vramOff = off;
@@ -334,7 +334,7 @@ struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYT
         if (pbm_hw_fill(p, 1, 0, 0, p->bpr, h, 0) != PR_DONE) {
             memset(p->pix, 0, size);
         }
-        ReleaseSemaphore(&lock);
+        UNLOCK();
     }
     return p;
 
@@ -355,7 +355,7 @@ void pbm_free(struct PBitMap *p)
     }
     if (p->inVram)
         vram_free(p->card, p->vramOff);
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     if (p->dummy) {
         blit_settle();
         FreeBitMap(p->dummy);
@@ -693,7 +693,7 @@ void pbm_flush_shown(void)
      * screen catches up a few times a second instead. */
     ++idleTicks;
     if ((pixelGen == flushedGen && !locked && idleTicks < 100) || idleTicks < gap) {
-        ReleaseSemaphore(&lock);
+        UNLOCK();
         return;
     }
     flushedGen = pixelGen;
@@ -704,7 +704,7 @@ void pbm_flush_shown(void)
         if (q && (q->bd->flags & PBF_SHADOW) && !(q->bd->flags & PBF_PRESENT) && pbm_is_shown(q))
             if (!pbm_upload(q)) dbg("driver: aperture upload failed\n");
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
     DateStamp(&t1);
     /* ticks of 1/50 s; a frame of PrismD's loop is about one */
     spent = (t1.ds_Minute - t0.ds_Minute) * 60 * TICKS_PER_SECOND + t1.ds_Tick - t0.ds_Tick;

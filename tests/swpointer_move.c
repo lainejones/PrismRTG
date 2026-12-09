@@ -7,7 +7,10 @@
  * picture without a pointer for a moment - it flickered on a Picasso II,
  * LIV2 2026-12-09), and after each move the picture must be the background
  * with exactly one pointer on it (the save-under right, overlapping and
- * far moves, edges).
+ * far moves, edges). Drawing that hits the pointer takes it out, and it is
+ * back as soon as that drawing lets go of the lock (it used to wait for a
+ * tick without drawing: gone while anything under it kept drawing, LIV2),
+ * but not while an outer holder of the lock is still drawing.
  */
 #include <assert.h>
 #include <stdio.h>
@@ -24,6 +27,8 @@ struct PrismCard cards[MAX_CARDS] = { { &board, 0, 0 } };
 struct SignalSemaphore lock;
 volatile ULONG pixelGen;
 volatile ULONG paletteGen;                /* render.c: CLUT pointers only */
+struct PBitMap *mirSrc;                   /* SW_CLEAR: no mirrored second monitor */
+void mon2_mark(WORD x0, WORD y0, WORD x1, WORD y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 UBYTE pen_nearest(const ULONG *tab, ULONG c) { (void)tab; (void)c; return 1; }
 struct GfxBase *GfxBase = NULL;
 BOOL present_ready(struct PrismCard *c) { (void)c; return FALSE; }
@@ -99,6 +104,25 @@ static void check(WORD x, WORD y)
         }
 }
 
+/* drawing a block at x,y (w x h) under the pointer: into the background too */
+static void draw_block(WORD x, WORD y, WORD w, WORD h, UBYTE v)
+{
+    struct PBitMap *volatile p = &shown;  /* a variable: SW_CLEAR tests it */
+    WORD r, c;
+    SW_CLEAR(p, x, y, x + w - 1, y + h - 1);
+    assert(!swOn);                        /* taken out before anything is drawn */
+    for (r = y; r < y + h; r++)
+        for (c = x; c < x + w; c++) {
+            ULONG o = ((ULONG)r * W + c) * 3;
+            video[o] = expect[o] = v; video[o + 1] = expect[o + 1] = 0x44; video[o + 2] = expect[o + 2] = v;
+        }
+}
+
+/* the lock as the drawing code holds it: vamos' semaphores keep no count,
+ * so the nesting is set here and let_go() does what UNLOCK() does first */
+static void hold(void) { lock.ss_NestCount++; }
+static void let_go(void) { if (swBack) sw_back(); lock.ss_NestCount--; }
+
 static void move_to(WORD x, WORD y, BOOL whole)
 {
     posX = x;
@@ -120,6 +144,7 @@ int main(void)
         { 100, 101 }, { 104, 103 }, { 70, 60 }
     };
     WORD r, c, i;
+    InitSemaphore(&lock);
     shown.pix = video; shown.bpr = W * BPP; shown.w = W; shown.h = H;
     shown.bpp = BPP; shown.fmt = PF_RGB24; shown.bd = &board; shown.card = &cards[0];
     board.flags = 0;                     /* no hardware cursor */
@@ -145,6 +170,36 @@ int main(void)
     move_to(W - 4, H - 3, FALSE);
     move_to(40, 40, FALSE);
     assert(count_pointer() == area);
+    /* drawing under it: back at the unlock, the drawing kept under it */
+    hold();
+    draw_block(42, 44, 6, 5, 0x55);
+    let_go();
+    assert(swOn == &shown);
+    check(40, 40);
+    /* an outer holder still drawing: it stays out until that one lets go */
+    hold();
+    hold();
+    draw_block(41, 50, 3, 3, 0x66);
+    let_go();
+    assert(!swOn);
+    draw_block(44, 41, 2, 8, 0x77);       /* the outer one goes on drawing there */
+    let_go();
+    assert(swOn == &shown);
+    check(40, 40);
+    /* render.c's quick path: drawn under Forbid with the lock free */
+    draw_block(40, 46, 4, 4, 0x99);
+    if (swBack && !lock.ss_NestCount)
+        sw_back();
+    assert(swOn == &shown);
+    check(40, 40);
+    /* drawing elsewhere leaves it alone */
+    hold();
+    {
+        struct PBitMap *volatile p = &shown;
+        SW_CLEAR(p, 100, 100, 110, 110);
+    }
+    assert(swOn == &shown && !swBack);
+    let_go();
     pointer_off();
     assert(!memcmp(video, expect, sizeof(video)));
     puts("Software pointer moves without leaving the picture passed");

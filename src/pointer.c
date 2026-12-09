@@ -55,6 +55,7 @@ volatile ULONG prismActivity;
 WORD swX, swY, swW, swH;                        /* drawn rectangle (prismint.h) */
 static ULONG swSeen;
 static volatile ULONG swHits;                    /* drawing that took it out */
+volatile UBYTE swBack;                           /* ... and it waits for UNLOCK */
 static BOOL  swDirty;
 static UBYTE *swSave;                   /* allocated at the first draw */
 
@@ -147,6 +148,8 @@ void sw_hide(void)
 void sw_hit(void)
 {
     swHits++;
+    if (swOn)
+        swBack = 1;
     sw_hide();
 }
 
@@ -312,13 +315,12 @@ static void sw_tick(void)
         sw_hide();
         return;
     }
-    /* drawing hit it lately: wait for a tick in which nothing does (drawing
-     * elsewhere - a clock, a shell scrolling in another window - used to
-     * keep it away too, and colour changes took it out every time) */
-    if (swHits != swSeen) {
-        swSeen = swHits;
-        return;
-    }
+    /* drawing that hit it took it out: it goes back on this tick, whatever
+     * drew there. Waiting for a tick without a hit kept it away for as long
+     * as anything under it kept drawing - a window opening, Workbench
+     * filling a drawer, text under it (LIV2: gone "whenever the screen is
+     * updating"). */
+    swSeen = swHits;
     if (swOn && !swDirty && swOn == p && swPX == posX && swPY == posY)
         return;
     if (swOn == p)
@@ -327,6 +329,19 @@ static void sw_tick(void)
         sw_hide();
         sw_draw(p);
     }
+}
+
+/* UNLOCK (prismint.h), or render.c's quick path under Forbid with the lock
+ * free: drawing took the pointer out and is done - put it back now, unless
+ * an outer holder of the lock is still in the middle of drawing (it would
+ * draw over it unasked). */
+void sw_back(void)
+{
+    if (lock.ss_NestCount > 1)
+        return;
+    swBack = 0;
+    if (on && haveImage)
+        sw_tick();
 }
 
 /* Where a composed frame shows the pointer: its display position, kept on
@@ -509,7 +524,7 @@ void pointer_tick(void)
         }
         sw_tick();
     }
-    ReleaseSemaphore(&lock);
+    UNLOCK();
 }
 
 /* A move (from input.device) that found the lock taken: whoever releases
@@ -526,7 +541,7 @@ static void try_apply(void)
         pointerPending = 0;
         apply();
         if (hardware_pointer()) PB->cursorShow(PB, TRUE);
-        ReleaseSemaphore(&lock);
+        UNLOCK();
     } else
         pointerPending = 1;
 }
