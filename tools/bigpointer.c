@@ -4,7 +4,7 @@
  * bigpointer - a 64x64 pointer on a window, for a test of pointers larger
  * than a board's sprite.
  *
- *   bigpointer [SECS=10] [SIZE=64]
+ *   bigpointer [SECS=10] [SIZE=64] [PEN=1]
  *
  * Opens a window on the Workbench and gives it a solid square pointer of
  * SIZE pixels (two planes, pen 1 = the screen's sprite colour 17) through
@@ -26,13 +26,13 @@ struct GfxBase *GfxBase;
 
 int main(void)
 {
-    static const char *template = "SECS/K/N,SIZE/K/N";
-    LONG args[2] = { 0 };
+    static const char *template = "SECS/K/N,SIZE/K/N,PEN/K/N";
+    LONG args[3] = { 0 };
     struct RDArgs *rda;
     struct Window *win = NULL;
     struct BitMap *bm = NULL;
     APTR ptr = NULL;
-    ULONG secs = 10, size = 64, x, y;
+    ULONG secs = 10, size = 64, pen = 1, x, y;
     int rc = 20;
 
     if (!(rda = ReadArgs((STRPTR)template, args, NULL))) {
@@ -41,6 +41,8 @@ int main(void)
     }
     if (args[0]) secs = *(LONG *)args[0];
     if (args[1]) size = *(LONG *)args[1];
+    if (args[2]) pen = *(LONG *)args[2];
+    if (pen < 1 || pen > 3) pen = 1;
     if (size < 16) size = 16;
     if (size > 64) size = 64;
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 39);
@@ -55,7 +57,10 @@ int main(void)
             UBYTE *p0 = bm->Planes[0] + y * bm->BytesPerRow + (x >> 3);
             UBYTE *p1 = bm->Planes[1] + y * bm->BytesPerRow + (x >> 3);
             if (edge) *p1 |= 0x80 >> (x & 7);
-            else      *p0 |= 0x80 >> (x & 7);
+            else {
+                if (pen & 1) *p0 |= 0x80 >> (x & 7);
+                if (pen & 2) *p1 |= 0x80 >> (x & 7);
+            }
         }
     win = OpenWindowTags(NULL, WA_Left, 100, WA_Top, 100, WA_Width, 400, WA_Height, 300,
                          WA_Title, (ULONG)"bigpointer", WA_Flags, WFLG_DRAGBAR | WFLG_ACTIVATE,

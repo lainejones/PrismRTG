@@ -1267,30 +1267,41 @@ static void p2_RestoreState(struct PrismBoard *b)
  * 64x64, two 1-bit planes, pattern at VRAM end - 1 KB (SR13 = 0x3C).
  * Per row: 8 bytes plane 0, then 8 bytes plane 1. A pixel (p0,p1) is
  * (0,0) transparent, (0,1) cursor colour 0, (1,1) colour 1, (1,0) invert.
- * Only two real colours: Amiga pens 1 and 2 get them, pen 3 takes the
- * nearer of the two.
+ * Only two real colours: the two pens the pointer uses most get them
+ * (pens 1 and 2 on a tie), the third takes the nearer of the two. Fixed
+ * pens 1 and 2 turned a pointer drawn mostly in pen 3 (a light one) red.
  */
 static void p2_CursorImage(struct PrismBoard *b, const UBYTE *img, const UBYTE *rgb)
 {
     struct P2Priv *p = b->priv;
     UBYTE *pat = b->vram + p->memDev->cd_BoardSize - 0x400;
-    UBYTE map3, x, y, i;
-    LONG d1 = 0, d2 = 0;
+    UBYTE map[4], c0, c1, odd, x, y, i;
+    UWORD n[4] = { 0, 0, 0, 0 }, k;
+    LONG d0 = 0, d1 = 0;
 
+    for (k = 0; k < CURSOR_SIZE * CURSOR_SIZE; k++)
+        n[img[k] & 3]++;
+    /* the least used of pens 1-3 is left out (pen 3 on a tie) */
+    odd = (n[3] <= n[1] && n[3] <= n[2]) ? 3 : (n[2] < n[1] ? 2 : 1);
+    c0 = (odd == 1) ? 2 : 1;
+    c1 = (odd == 3) ? 2 : 3;
     for (i = 0; i < 3; i++) {
-        LONG a = (LONG)rgb[6 + i] - rgb[i], c = (LONG)rgb[6 + i] - rgb[3 + i];
-        d1 += a * a;
-        d2 += c * c;
+        LONG a = (LONG)rgb[3 * (odd - 1) + i] - rgb[3 * (c0 - 1) + i];
+        LONG c = (LONG)rgb[3 * (odd - 1) + i] - rgb[3 * (c1 - 1) + i];
+        d0 += a * a;
+        d1 += c * c;
     }
-    map3 = (d1 <= d2) ? 1 : 2;
+    map[0] = 0;
+    map[c0] = 1;
+    map[c1] = 2;
+    map[odd] = (d0 <= d1) ? 1 : 2;
 
     for (y = 0; y < CURSOR_SIZE; y++) {
         UBYTE *row = pat + y * 16;
         for (x = 0; x < 8; x++) {
             UBYTE p0 = 0, p1 = 0, bit;
             for (bit = 0; bit < 8; bit++) {
-                UBYTE v = img[y * CURSOR_SIZE + x * 8 + bit];
-                if (v == 3) v = map3;
+                UBYTE v = map[img[y * CURSOR_SIZE + x * 8 + bit] & 3];
                 if (v == 1) p1 |= 0x80 >> bit;                     /* colour 0 */
                 else if (v == 2) { p0 |= 0x80 >> bit; p1 |= 0x80 >> bit; } /* colour 1 */
             }
@@ -1301,13 +1312,14 @@ static void p2_CursorImage(struct PrismBoard *b, const UBYTE *img, const UBYTE *
     /* cursor colours live in hidden DAC entries reached with SR12 bit 1 */
     wseq(b, 0x12, rseq(b, 0x12) | 0x02);
     {
+        const UBYTE *a = rgb + 3 * (c0 - 1), *c = rgb + 3 * (c1 - 1);
         UBYTE r0 = Picasso2_ClutBGR ? 2 : 0;                     /* B,G,R or R,G,B */
         outb(b, DAC_WI, 0x00);
-        outb(b, DAC_D, rgb[r0] >> 2); outb(b, DAC_D, rgb[1] >> 2);
-        outb(b, DAC_D, rgb[2 - r0] >> 2);
+        outb(b, DAC_D, a[r0] >> 2); outb(b, DAC_D, a[1] >> 2);
+        outb(b, DAC_D, a[2 - r0] >> 2);
         outb(b, DAC_WI, 0x0f);
-        outb(b, DAC_D, rgb[3 + r0] >> 2); outb(b, DAC_D, rgb[4] >> 2);
-        outb(b, DAC_D, rgb[5 - r0] >> 2);
+        outb(b, DAC_D, c[r0] >> 2); outb(b, DAC_D, c[1] >> 2);
+        outb(b, DAC_D, c[2 - r0] >> 2);
     }
     wseq(b, 0x12, rseq(b, 0x12) & ~0x02);
 }
