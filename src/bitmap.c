@@ -371,7 +371,12 @@ void pbm_free(struct PBitMap *p)
 /* AllocBitMap(sizex d0, sizey d1, depth d2, flags d3, friend a0)
  * A bitmap whose friend is a Prism bitmap is made chunky too, so that
  * off-screen buffers (layers' backing store, double buffers) stay in the
- * same format as the screen. */
+ * same format as the screen - when it is as deep as its friend, or asked
+ * for with BMF_MINPLANES (MUI's BetterString adds that flag to a friend
+ * request when cybergraphics.library is there, to get the friend's
+ * format). A shallower one is graphics.library's, a standard planar
+ * bitmap: programs may fill such planes themselves. The depth line is
+ * Prism's own choice; what other RTG systems do was not looked into. */
 LONG h_AllocBitMap(struct Regs *r)
 {
     TRACE("AllocBitMap");
@@ -435,6 +440,14 @@ LONG h_AllocBitMap(struct Regs *r)
     dbg("AllocBitMap %ldx%ld depth %lu flags %lx friend %s\n", r->d[0], r->d[1], depth,
         (ULONG)r->d[3], f ? "prism" : "-");
     if (!f)
+        return 0;
+    /* Shallower than the friend: planar. Viaduct (a Bridgeboard's PC
+     * screen in a window) asks for a 1-plane bitmap with the screen as
+     * friend, refuses it unless GetBitMapAttr says BMF_STANDARD, writes
+     * its font into Planes[0] and draws every character from there with
+     * BltTemplate. Made chunky, it had no font, and the PC's text came out
+     * as whatever memory its unset glyph pointer found. */
+    if (depth < f->depth && !(r->d[3] & BMF_MINPLANES))
         return 0;
     /* A displayable bitmap with a screen's bitmap as friend is a buffer
      * for that screen (AllocScreenBuffer): VRAM if it fits, and showable

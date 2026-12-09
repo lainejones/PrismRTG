@@ -173,8 +173,10 @@ static struct BitMap *P_AllocBitMap(ULONG w __asm("d0"), ULONG h __asm("d1"),
 
     flags &= ~(ULONG)P96_BMF_USERPRIVATE & 0xffff;
     if (friend && pbm_get(friend)) {
-        /* like its friend: same format, on the board if there is room */
-        bm = AllocBitMap(w, h, depth, flags, friend);
+        /* like its friend: same format, on the board if there is room.
+         * BMF_MINPLANES keeps it so at any depth: without it, a bitmap
+         * shallower than its friend is graphics.library's, planar */
+        bm = AllocBitMap(w, h, depth, flags | BMF_MINPLANES, friend);
     } else if (pf != PF_COUNT) {
         /* a format of the caller's choosing: Prism's AllocBitMap patch
          * takes the request in CyberGraphX form (bit 7 + format in the top

@@ -1762,3 +1762,28 @@ turned the 8-bit line loop's short pixel runs into calls to the C
 library's memset, which took a fifth of all line time for runs of six to
 ten pixels and moved with every change to PrismD's size; the build now
 keeps such loops as loops (`-fno-tree-loop-distribute-patterns`).
+
+## Viaduct: friend bitmaps shallower than the screen (2026-12-08)
+
+Viaduct 1.5 (a Bridgeboard's PC screen in a Workbench window) showed its
+80x25 text as rows of dots and broken symbols instead of the PC's BIOS
+screen. Disassembled, Viaduct builds each font as a 1-plane bitmap,
+`AllocBitMap(16, height * 256, 1, BMF_CLEAR, screen's bitmap)`, refuses
+it unless `GetBitMapAttr(BMA_FLAGS)` has `BMF_STANDARD`, writes the
+glyphs as words into `Planes[0]`, and draws every character with
+`BltTemplate(Planes[0] + c * height * 2, 0, 2, ...)`. Prism made every
+bitmap with a Prism friend chunky, so the font bitmap was refused, the
+failure was ignored, and the templates came from an unset glyph pointer.
+
+Now a bitmap shallower than its friend, asked for without `BMF_MINPLANES`,
+goes on to graphics.library and comes back standard planar. At the
+friend's depth or deeper (layers' backing store, screen buffers, MUI), or
+with `BMF_MINPLANES` (gels.c, and Prism's own library call that asks for
+a bitmap like its friend, which now passes it), it stays chunky in the
+friend's format. `tests/friend_bitmaps.c` checks both sides.
+
+The depth line is Prism's own choice, made to keep the allocations it
+depends on chunky. The one hint about `BMF_MINPLANES` is MUI's
+BetterString, which adds it to a friend request when
+cybergraphics.library is present, so as to get a bitmap in the friend's
+format.
