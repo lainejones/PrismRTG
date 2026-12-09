@@ -34,6 +34,7 @@ one of these files, the test needs a matching stub.
 | `minimig_blit.c` | MiSTer Minimig versioned RTG blitter on a software model of `rtg_blit.v`: register values, random fills/copies at every depth, overlap order, lines, transparent text templates, planar conversion/palette byte order, declines, and a stuck blitter disabling acceleration (`drv_minimig.c`) |
 | `zz_surfaces.c` | ZZ9000 mailbox commands: 15-bit fills/lines via the 565 colour mode, same-surface vs. between-surface byte copies, declines (`drv_zz9000.c`) |
 | `zz9000_modes.c` | ZZ9000 mode selection: firmware presets with their refresh rates, custom modelines for other sizes and rates (GTF, CVT reduced blanking over 165 MHz), the PLL tuple against the firmware's own search, refusals, the staged commit (`drv_zz9000.c`) |
+| `zz9000_xacp.c` | ZZ9000 probe by firmware version: BlitterStudio 2.x as before, XACP-ZZ9000 (1.19 and up) with the pre-2.9 layout and no overlay, DPMS or gamma, older 1.x and a dead bus refused (`drv_zz9000.c`) |
 | `render_replay.c` | `render.c` fill/line/template/blit: CPU replay after a failed or retried hardware op, read-modify-write guards |
 | `damage.c` | `changed_span` (shadow damage spans) |
 | `shadow_upload.c` | `bitmap.c` shadow uploads racing a writer, partial-write failure, readback, eviction to fast RAM and back, low memory |

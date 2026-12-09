@@ -19,7 +19,7 @@ the native drivers do not need them.
 
 | Card | Chip | Tested on | Status |
 |---|---|---|---|
-| MNT ZZ9000, Zorro III | firmware 2.9.1 | A4000, 68060 | Real hardware. Blitter fills, copies, text, lines; hardware pointer. 8/16/32-bit, tested up to 1280x1024 (1920x1080 is offered too, and up to 2560x1440 with the larger sizes switched on). Monitor sleep from firmware 2.7, video overlay from 2.8. Your own sizes and refresh rates (custom modelines) need BlitterStudio firmware 2.8.0 or later. |
+| MNT ZZ9000, Zorro III | firmware 2.9.1 | A4000, 68060 | Real hardware. Blitter fills, copies, text, lines; hardware pointer. 8/16/32-bit, tested up to 1280x1024 (1920x1080 is offered too, and up to 2560x1440 with the larger sizes switched on). Monitor sleep from firmware 2.7, video overlay from 2.8. Your own sizes and refresh rates (custom modelines) need BlitterStudio firmware 2.8.0 or later. Also runs on the XACP-ZZ9000 firmware (1.19 and later), without those extras. |
 | GBAPII++ (Picasso II remake) | Cirrus GD5434, 2 MB | A2000, 68030 | Real hardware. Blitter fills, copies, text (8/16/32-bit); hardware pointer. 8/16-bit up to 1024x768, 24-bit 640x480, 32-bit 800x600. |
 | Z3660 accelerator (A4000), RTG output | firmware 1.03+, `autoconfig_rtg YES` | A4000, 68060 | Real hardware. 8/15/16-bit in the firmware's fixed modes, 32-bit up to a 108 MHz pixel clock (1280x1024, 1600x900), 320x200/240 doubled; hardware pointer, the monitor switch (`monitor_switch` in z3660cfg.txt, or `ENV:Z3660-MONSWITCH`). Blitter fills, copies, text, lines, planar blits. |
 | Village Tronic Picasso II / II+ | Cirrus GD5426/28 | WinUAE only | Emulation only: never run on a real card. 8/16-bit, 24-bit 640x480. |

@@ -95,6 +95,11 @@ extern struct ExpansionBase *ExpansionBase;
 #define VRAM_LIMIT      0xdf0000      /* Prism's bitmaps stay below both     */
                                       /* (firmware before 2.9.0)             */
 #define FW_CAPTURE_HEAP 0x0209        /* firmware 2.9.0: capture in its heap */
+/* XACP-ZZ9000 (Xanxi, #63) is a firmware of its own on MNT's 1.x line:
+ * it reports 1.19 and up. Its blitter ops, GFXData mailbox, mode ids and
+ * capture origins are the 1.x ones Prism uses; what it lacks (config
+ * keys, capability bits, DPMS, overlay) reads as 0 or is gated off. */
+#define FW_XACP_MIN     0x0113
 
 /* capture output modes (ZZ9000.CFG videocap_mode) */
 #define VMODE_800x600   1
@@ -1322,8 +1327,14 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     p->gfxdata   = (UBYTE *)cd->cd_BoardAddr + GFXDATA_OFFSET;
 
     fw = R16(b, REG_FW_VERSION);
-    if (fw == 0 || fw == 0xffff || fw < 0x0200)
-        return FALSE;            /* bad bus or firmware older than 2.0 */
+    if (fw == 0 || fw == 0xffff)
+        return FALSE;            /* bad bus */
+    /* 2.0 and up (BlitterStudio), or XACP's 1.19 and up; MNT's own 1.x
+     * releases below that were never tried */
+    if (fw < 0x0200 && (fw >> 8 != 1 || fw < FW_XACP_MIN))
+        return FALSE;
+    if (fw < 0x0200)
+        b->name = p->z3 ? "ZZ9000 (Zorro III, XACP)" : "ZZ9000 (Zorro II, XACP)";
     if (p->z3 && fw >= FW_CAPTURE_HEAP)
         b->vramSize = GFXDATA_OFFSET - VRAM_OFFSET;
     /* 2.9.0 reserves 1 MB of template scratch there; before, only what the
@@ -1376,8 +1387,10 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     b->setDisplayStart = zz_SetDisplayStart;
     b->setSplit        = zz_SetSplit;
     b->setPalette      = zz_SetPalette;
-    b->overlaySet      = zz_OverlaySet;   /* refused by a firmware without the op */
-    b->overlayOff      = zz_OverlayOff;
+    if (fw >= 0x0200) {                   /* XACP has card features 0-2 only */
+        b->overlaySet  = zz_OverlaySet;   /* refused by a firmware without the op */
+        b->overlayOff  = zz_OverlayOff;
+    }
     if (fw >= 0x0207)                     /* DPMS: the monitor sleeps (else PrismD shows black) */
         b->setPower    = zz_SetPower;
     b->setGamma        = zz_SetGamma;     /* refused without the firmware's LUT */
