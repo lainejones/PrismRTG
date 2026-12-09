@@ -617,7 +617,8 @@ noted in every commit. With thanks to:
   written and tested on a real MiSTer (#32), the boot failsafe report behind
   1.4's quick-reboot fix, the newer-NDK build fix (#26), the faster
   CyberGraphX pixel-array calls with the `cgxbench` tool (#35), the build
-  with make (#36), and the UAE RTG pointer-size and planar-pen fixes (#40).
+  with make (#36), the UAE RTG pointer-size and planar-pen fixes (#40), and
+  the Minimig driver's use of the core's RTG blitter (#52).
 * **codewiz** - found and fixed the low-memory read in the `FreeBitMap()` and `GetBitMapAttr()`
   patches on a NULL bitmap that MuForce reported (#33, #34); wrote the
   [p96cts](https://github.com/codewiz/p96cts) conformance suite and ran it
@@ -629,7 +630,11 @@ noted in every commit. With thanks to:
   ZZ9000 (#45); fixed PrismBench with a big system font (#48, #50); and
   measured PrismRTG against P96, which led to the faster layer locks,
   `AreaEnd()` and masked blits (#49); and made the boot flag file movable or
-  off with `BOOTFLAG=` (#51).
+  off with `BOOTFLAG=` (#51); fixed text on Amiberry's S3 Trio64 and took the
+  measurements behind the Trio64's text and lines on its drawing engine (#59).
+* **LIV2** - found and fixed Viaduct's PC screen: a bitmap shallower than its
+  PrismRTG friend is planar (#61); reported the Picasso II pointer colours and
+  the software pointer flicker.
 * **Individual Computers**, **Alexander Kneer**, **Tobias Abt** and **Thomas
   Richter** - the P96 driver development headers in `src/p96sdk` (CC-BY),
   which the P96 card-driver adapter is built with.

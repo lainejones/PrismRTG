@@ -48,6 +48,19 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 5
+  Viaduct shows the PC's screen: a bitmap with fewer planes than its
+  screen is a normal planar one again. Thanks to LIV2, who found and
+  fixed it.
+  Picasso II / GBAPII++: the hardware pointer's two colours go to the
+  pens it uses most (a light pointer was red), and the software pointer
+  no longer flickers or vanishes while it moves. Thanks to LIV2.
+  ZZ9000: runs on the XACP-ZZ9000 firmware (1.19 and later) too.
+  MiSTer Minimig: the core's new RTG blitter draws fills, copies, lines,
+  text and planar images. Thanks to solskogen.
+  S3 Trio64: text and lines on the card's drawing engine, up to 4.5 times
+  faster. Thanks to codewiz.
+
 New in 1.5 beta 4
   S3 ViRGE/DX: works on a real card now (a Diamond Stealth 3D 2000 Pro,
   4 MB). 8-bit screens show the whole picture (a strip on the left and
