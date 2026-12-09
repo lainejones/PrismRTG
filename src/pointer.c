@@ -209,6 +209,99 @@ static void sw_draw(struct PBitMap *p)
     swPX = posX; swPY = posY;                 /* as read: sw_tick compares with posX/posY */
 }
 
+/* Move the software pointer already drawn in p (lock held). Taking it out
+ * and drawing it again left the picture without a pointer for as long as
+ * the drawing took - on a Zorro II card long enough for the display to
+ * show it: the pointer flickered while it moved (LIV2, Picasso II in
+ * Copperline, 2026-12-09). So the new place is drawn first, its
+ * background taken from the picture except where the old pointer is
+ * (that comes from the old save-under), and only then is the part of the
+ * old place the new one does not cover put back. */
+static UBYTE *swSave2;
+static UBYTE swLine[CURSOR_SIZE * 4];
+
+static void sw_move(struct PBitMap *p)
+{
+    UBYTE pixels[4][4];
+    WORD px, py, x0, y0, x1, y1, x, y, i, ox0, oy0, ox1, oy1;
+    UBYTE pen, k, bpp = p->bpp, *old, *nw;
+    ULONG n, orow;
+    if (!swSave2 && !(swSave2 = AllocVec(CURSOR_SIZE * CURSOR_SIZE * 4, MEMF_PUBLIC))) {
+        sw_hide();
+        sw_draw(p);
+        return;
+    }
+    swDirty = FALSE;
+    {
+        WORD ox, oy;
+        shown_origin(&ox, &oy);
+        px = posX - ox; py = posY - oy;
+    }
+    x0 = px; y0 = py; x1 = px + imgW; y1 = py + imgH;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (WORD)p->w) x1 = p->w;
+    if (y1 > (WORD)p->h) y1 = p->h;
+    if (x0 >= x1 || y0 >= y1) {
+        sw_hide();
+        return;
+    }
+    for (pen = 1; pen < 4; pen++)
+        composite_put(p, pixels[pen], ((ULONG)colours[(pen - 1) * 3] << 16) |
+                      ((ULONG)colours[(pen - 1) * 3 + 1] << 8) | colours[(pen - 1) * 3 + 2]);
+    if (p->bd->waitBlit)
+        p->bd->waitBlit(p->bd);
+    ox0 = swX; oy0 = swY; ox1 = swX + swW; oy1 = swY + swH;
+    old = swSave; nw = swSave2;
+    orow = (ULONG)swW * bpp;
+    n = (ULONG)(x1 - x0) * bpp;
+    /* the new place: save what is under it, draw the pointer over a copy.
+     * Its rows go from the side away from the old place: the rows the old
+     * pointer is not on come first, so while they are written the picture
+     * holds the whole old pointer, and after that never less than the whole
+     * new one (top down, a pointer moving down lost rows for a moment) */
+    for (i = 0; i < y1 - y0; i++) {
+        UBYTE *row;
+        y = (y0 > oy0) ? y1 - 1 - i : y0 + i;
+        row = p->pix + (ULONG)y * p->bpr + (ULONG)x0 * bpp;
+        UBYTE *s = nw + (ULONG)(y - y0) * n;
+        const UBYTE *img = image + (y - py) * CURSOR_SIZE + (x0 - px);
+        CopyMem(row, s, n);
+        if (y >= oy0 && y < oy1) {
+            WORD a0 = x0 > ox0 ? x0 : ox0, a1 = x1 < ox1 ? x1 : ox1;
+            if (a0 < a1)
+                CopyMem(old + (ULONG)(y - oy0) * orow + (ULONG)(a0 - ox0) * bpp,
+                        s + (ULONG)(a0 - x0) * bpp, (ULONG)(a1 - a0) * bpp);
+        }
+        CopyMem(s, swLine, n);
+        for (x = 0; x < x1 - x0; x++)
+            if ((pen = img[x]))
+                for (k = 0; k < bpp; k++)
+                    swLine[x * bpp + k] = pixels[pen][k];
+        CopyMem(swLine, row, n);
+    }
+    /* the old place, where the new one does not cover it */
+    for (y = oy0; y < oy1; y++) {
+        const UBYTE *src = old + (ULONG)(y - oy0) * orow;
+        UBYTE *dst = p->pix + (ULONG)y * p->bpr + (ULONG)ox0 * bpp;
+        if (y < y0 || y >= y1 || ox1 <= x0 || ox0 >= x1)
+            CopyMem((APTR)src, dst, orow);
+        else {
+            if (ox0 < x0)
+                CopyMem((APTR)src, dst, (ULONG)(x0 - ox0) * bpp);
+            if (ox1 > x1)
+                CopyMem((APTR)(src + (ULONG)(x1 - ox0) * bpp), dst + (ULONG)(x1 - ox0) * bpp,
+                        (ULONG)(ox1 - x1) * bpp);
+        }
+    }
+    swSave = nw;
+    swSave2 = old;
+    swX = x0; swY = y0; swW = x1 - x0; swH = y1 - y0;
+    swOn = p;
+    pixelGen++;                          /* a shadow board uploads both places */
+    swPX = posX; swPY = posY;
+}
+
 /* PrismD's tick: is the software sprite wanted, and where? (lock held) */
 static void sw_tick(void)
 {
@@ -228,8 +321,12 @@ static void sw_tick(void)
     }
     if (swOn && !swDirty && swOn == p && swPX == posX && swPY == posY)
         return;
-    sw_hide();
-    sw_draw(p);
+    if (swOn == p)
+        sw_move(p);                      /* no picture without the pointer */
+    else {
+        sw_hide();
+        sw_draw(p);
+    }
 }
 
 /* Where a composed frame shows the pointer: its display position, kept on

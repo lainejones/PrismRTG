@@ -29,7 +29,7 @@ run() {
 
 # ---- unit fixtures (vamos) ------------------------------------------
 for name in boardops cirrus_limits zz_surfaces zz9000_modes z3660_modes z3660_switch z3660_blit minimig_modes minimig_blit render_replay damage shadow_upload \
-            pointer_mode presentation driver_module; do
+            pointer_mode swpointer_move presentation driver_module; do
     extra=
     if [ "$name" = render_replay ]; then extra=src/p2c.S; fi
     $CC $UNIT_FLAGS -o $OUT/$name tests/$name.c src/boardops.c $extra

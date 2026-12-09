@@ -38,6 +38,7 @@ one of these files, the test needs a matching stub.
 | `damage.c` | `changed_span` (shadow damage spans) |
 | `shadow_upload.c` | `bitmap.c` shadow uploads racing a writer, partial-write failure, readback, eviction to fast RAM and back, low memory |
 | `pointer_mode.c` | `pointer.c`: hardware cursor used or dropped per mode |
+| `swpointer_move.c` | `pointer.c`: the software pointer moving in the shown bitmap - never a picture without the whole pointer, background right after every move (overlapping, far, at an edge) |
 | `presentation.c` | `present.c` + `pointer.c`: no composition for the pointer alone, PIP/dragging composition, shadow-mode in-place scanout, split screens, the cursor on a span screen, damage-only writes, allocation/upload failure keeps the hardware sprite, software sprite with save-under, CLUT remapping |
 | `driver_module.c` | Driver module request: ABI, size, board layout and ops ABI mismatches are rejected |
 | `stack_audit.sh` + `stack_audit.py` | PrismD's patches run on the calling program's stack: compiles PrismD and the drivers to assembly with `-fstack-usage`, follows every call (render callbacks charged to the function that hands them to `clip_rp`, register calls into the drivers' installed hooks), and fails if any patch's deepest chain plus the stub's frame exceeds 1,536 bytes (`STACK_BUDGET`). Extra edges the assembly cannot show go in `stack_indirect.txt` |
