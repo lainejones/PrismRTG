@@ -25,9 +25,9 @@
  * its "v" and "-beta" (v1.1-beta5 = 1.1b5): PrismUpdate compares it with
  * GitHub's */
 #ifndef PRISM_RELEASE
-#define PRISM_RELEASE     "1.5b6"
+#define PRISM_RELEASE     "1.5b7"
 #endif
-#define PRISM_RELDATE     "09.12.26"      /* the $VER date, dd.mm.yy */
+#define PRISM_RELDATE     "10.12.26"      /* the $VER date, dd.mm.yy */
 
 /* Boot failsafe: DEVS:Monitors/Prism creates this before starting PrismD
  * and PrismD deletes it after PRISM_SETTLE_SECS, or when it gives up.
