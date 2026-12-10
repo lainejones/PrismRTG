@@ -25,6 +25,7 @@
 #include <proto/expansion.h>
 #include <string.h>
 #include "boardops.h"
+#include "cardpair.h"
 
 extern struct ExpansionBase *ExpansionBase;
 
@@ -1494,30 +1495,11 @@ static void p2_ready(struct PrismBoard *b)
                                      : "PrismD: no 32-bit blitter (self-test failed)");
 }
 
-/* The memory node of the card whose registers node is `regs`: the one
- * beside it in the expansion list (a card's two nodes are configured one
- * after the other) - not just any free node of that product, which with
- * two cards of a kind could be the other card's. A node whose memory did
- * not fit (CDF_SHUTUP) is not a card. */
+/* The memory node of the card whose registers node is `regs`: its own,
+ * not the other card's when there are two of a kind (cardpair.h). */
 static struct ConfigDev *mem_beside(struct ConfigDev *regs, ULONG mfr, ULONG prod)
 {
-    /* the next and previous nodes, then the ones beyond them: the Picasso
-     * IV in Zorro II mode has its second memory board between its first
-     * and its registers */
-    struct ConfigDev *s = (struct ConfigDev *)regs->cd_Node.ln_Succ;
-    struct ConfigDev *pr = (struct ConfigDev *)regs->cd_Node.ln_Pred;
-    struct ConfigDev *n[4] = { s, pr, NULL, NULL };
-    int i;
-    if (s && s->cd_Node.ln_Succ) n[2] = (struct ConfigDev *)s->cd_Node.ln_Succ;
-    if (pr && pr->cd_Node.ln_Pred) n[3] = (struct ConfigDev *)pr->cd_Node.ln_Pred;
-    for (i = 0; i < 4; i++) {
-        struct ConfigDev *cd = n[i];
-        if (cd && cd->cd_Node.ln_Succ && cd->cd_Node.ln_Pred &&
-            cd->cd_Rom.er_Manufacturer == mfr && cd->cd_Rom.er_Product == prod &&
-            !(cd->cd_Flags & CDF_SHUTUP) && !driver_taken(cd))
-            return cd;
-    }
-    return NULL;
+    return card_mem_node(regs, (UWORD)mfr, (UBYTE)prod);
 }
 
 BOOL Picasso2_Probe(struct PrismBoard *b)
