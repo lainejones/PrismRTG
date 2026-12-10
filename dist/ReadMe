@@ -48,6 +48,11 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 6
+  Software pointer: it comes back as soon as the drawing under it is
+  done, instead of staying away while the screen keeps changing.
+  Thanks to LIV2.
+
 New in 1.5 beta 5
   Viaduct shows the PC's screen: a bitmap with fewer planes than its
   screen is a normal planar one again. Thanks to LIV2, who found and

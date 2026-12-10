@@ -633,8 +633,9 @@ noted in every commit. With thanks to:
   off with `BOOTFLAG=` (#51); fixed text on Amiberry's S3 Trio64 and took the
   measurements behind the Trio64's text and lines on its drawing engine (#59).
 * **LIV2** - found and fixed Viaduct's PC screen: a bitmap shallower than its
-  PrismRTG friend is planar (#61); reported the Picasso II pointer colours and
-  the software pointer flicker.
+  PrismRTG friend is planar (#61); reported the Picasso II pointer colours, the
+  software pointer flicker, and the software pointer that vanished while the
+  screen was drawing.
 * **Individual Computers**, **Alexander Kneer**, **Tobias Abt** and **Thomas
   Richter** - the P96 driver development headers in `src/p96sdk` (CC-BY),
   which the P96 card-driver adapter is built with.
