@@ -2200,6 +2200,11 @@ static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
 }
 
 /* Plot the part of the line that falls in this piece. */
+/* On a PBF_LINE_SHORT board a line whose deltas are both at most this
+ * stays on the CPU: a Zorro2RTG LINE job (about 9 register writes) costs
+ * what 5-6 CPU pixels do on a Zorro II bus. */
+#define LINE_SHORT_MIN 6
+
 /* A board with a direct drawLine hook (the ZZ9000): a solid line that
  * needs no clipping goes straight to it, as 1.0 did - through the surface
  * layer the A4000 drew a fifth fewer lines. Out of line_solid on purpose:
@@ -2212,7 +2217,11 @@ static __attribute__((noinline)) BOOL line_direct(struct PBitMap *p, struct Line
     WORD x = l->x0 + ox, y = l->y0 + oy, x1 = l->x1 + ox, y1 = l->y1 + oy;
     WORD dx = x1 > x ? x1 - x : x - x1, dy = y1 > y ? y1 - y : y - y1;
     UBYTE b = p->bpp;
-    if (b == 3 || (dx <= 40 && dy <= 40) || (b == 4 && !(p->bd->flags & PBF_BLIT_32)) || !HW_OK(p))
+    /* 40 is the limit chosen for the ZZ9000; a board that sets
+     * PBF_LINE_SHORT (a line engine behind a few register writes) gets
+     * every line longer than LINE_SHORT_MIN */
+    WORD min = (p->bd->flags & PBF_LINE_SHORT) ? LINE_SHORT_MIN : 40;
+    if (b == 3 || (dx <= min && dy <= min) || (b == 4 && !(p->bd->flags & PBF_BLIT_32)) || !HW_OK(p))
         return FALSE;
     if ((x < x1 ? x : x1) < bx0 || (x < x1 ? x1 : x) > bx1 ||
         (y < y1 ? y : y1) < by0 || (y < y1 ? y1 : y) > by1)
