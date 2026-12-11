@@ -36,6 +36,7 @@
 #include <proto/graphics.h>
 #include <string.h>
 #include "prismint.h"
+#include "copyrow.h"
 
 /* WaitBlit() only waits for the blit that is running. AreaEnd and Flood
  * can leave their fill queued behind other blits, and then a WaitBlit()
@@ -463,7 +464,7 @@ static void surf_write(struct Surf *s, WORD x, WORD y, WORD n, const UBYTE *in, 
     if (s->bpp == 1) {
         UBYTE *row = s->pix + (ULONG)y * s->bpr + x;
         if (mask == 0xff) {
-            CopyMem((APTR)in, row, n);
+            copy_row(in, row, n);
         } else {
             for (i = 0; i < n; i++)
                 row[i] = (row[i] & ~mask) | (in[i] & mask);

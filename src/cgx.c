@@ -32,6 +32,7 @@
 #include <string.h>
 #include "prism.h"
 #include "prismint.h"
+#include "copyrow.h"
 
 extern struct ExecBase *SysBase;
 extern struct Library *UtilityBase;
@@ -239,7 +240,7 @@ static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                          (LONG)(a->sx + (bx0 - ox - a->dx)) * sb;
         UBYTE *row = p->pix + (ULONG)y * p->bpr + bx0 * p->bpp;
         if (a->rf == RECTFMT_RAW) {
-            CopyMem((APTR)s, row, (ULONG)n * p->bpp);     /* already our layout */
+            copy_row(s, row, (ULONG)n * p->bpp);           /* already our layout */
         } else if (p->bpp == 2) {
             UWORD *w = (UWORD *)rowbuf;
             if (a->rf == RECTFMT_LUT8 && !a->ctab && p->penTab)
@@ -248,20 +249,20 @@ static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                 memset(w, 0, n * 2);
             else
                 row_to_16(p->fmt, s, sb, ro, go, bo, tab, w, n);
-            CopyMem(rowbuf, row, n * 2);
+            copy_row(rowbuf, row, (ULONG)n * 2);
         } else if (p->bpp >= 3) {
             if (a->rf == RECTFMT_LUT8 && !tab)
                 memset(rowbuf, 0, (ULONG)n * p->bpp);
             else
                 row_to_deep(p->fmt, s, sb, ro, go, bo, tab, rowbuf, n);
-            CopyMem(rowbuf, row, (ULONG)n * p->bpp);
+            copy_row(rowbuf, row, (ULONG)n * p->bpp);
         } else {
             if (a->rf == RECTFMT_LUT8 && !a->ctab)
                 CopyMem((APTR)s, rowbuf, n);
             else
                 for (x = 0; x < n; x++, s += sb)
                     rowbuf[x] = nearest(p, src_rgb(s, a->rf, a->ctab, p));
-            CopyMem(rowbuf, row, n);
+            copy_row(rowbuf, row, n);
         }
         a->count += n;
     }
