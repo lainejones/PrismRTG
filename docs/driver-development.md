@@ -215,7 +215,19 @@ PrismD draws on the CPU unless the driver offers better. Two layers:
 (planar source to chunky destination), `pitch`, and the memory hooks of
 section 8. Each gets `PrismSurface`s: `offset`, `pitch`, `width`,
 `height`, `format`, `bpp`, `allocation` and `flags` (`PSF_VRAM`), with
-rectangles already clipped and a non-zero size. Results:
+rectangles already clipped and a non-zero size.
+
+`ellipse` (optional, from 1.6; a later member, so it is called only
+through `BOARD_CAN`) draws DrawEllipse's outline, which DrawCircle also
+uses, solid in one colour: centre, radii and a clip rectangle inside the
+surface. Only the dots in that rectangle are drawn, while the centre and
+the rest of the ellipse may lie outside it. The dots must be exactly
+those of `ellipse_walk` in `src/ellipse.h`, which is graphics.library's
+own midpoint ellipse, so the board's result matches the CPU's and the
+ROM's. Complement and partial write masks never reach the driver; PrismD
+draws those dots itself.
+
+Results:
 
 | Result | Meaning | What PrismD does |
 |---|---|---|
