@@ -2100,8 +2100,7 @@ static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
         /* (only a board with a line op pays for the call; the rest of the
          * board tests are line_hw's. The line loss once put down to register
          * pressure here was libnix's memset - see the Makefile) */
-        if (p->inVram && (b != 3 || (p->bd->flags & PBF_BLIT_24)) &&
-            (dx > 40 || dy > 40) && BOARD_CAN(p->bd, line) && line_hw(p, x, y, x1, y1, pen))
+        if (p->inVram && (dx > 40 || dy > 40) && BOARD_CAN(p->bd, line) && line_hw(p, x, y, x1, y1, pen))
             return;
         line_fast(p, l, ox, oy, pen);
         return;
