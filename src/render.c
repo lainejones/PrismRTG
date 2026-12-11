@@ -2056,7 +2056,9 @@ static __attribute__((noinline)) BOOL line_hw(struct PBitMap *p, WORD x, WORD y,
 {
     UBYTE b = p->bpp, px[4] = { 0, 0, 0, 0 };
     ULONG c;
-    if (!BOARD_CAN(p->bd, line) || (b == 4 && !(p->bd->flags & PBF_BLIT_32)))
+    if (!BOARD_CAN(p->bd, line) ||
+        (b == 3 && !(p->bd->flags & PBF_BLIT_24)) ||
+        (b == 4 && !(p->bd->flags & PBF_BLIT_32)))
         return FALSE;
     if (b == 1)      c = pen;
     else if (b == 2) c = pixval(p, pen);
@@ -2098,7 +2100,7 @@ static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
         /* (only a board with a line op pays for the call; the rest of the
          * board tests are line_hw's. The line loss once put down to register
          * pressure here was libnix's memset - see the Makefile) */
-        if (p->inVram && b != 3 && (dx > 40 || dy > 40) && BOARD_CAN(p->bd, line) && line_hw(p, x, y, x1, y1, pen))
+        if (p->inVram && (dx > 40 || dy > 40) && BOARD_CAN(p->bd, line) && line_hw(p, x, y, x1, y1, pen))
             return;
         line_fast(p, l, ox, oy, pen);
         return;
@@ -2543,7 +2545,9 @@ static void tmpl_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
      * JAM2 = opaque, INVERSVID = the template inverted. */
     if (BOARD_CAN(p->bd, expand) && p->inVram && rp->Mask == 0xff && !(dm & COMPLEMENT) &&
         (LONG)w * h >= 64 &&
-        (p->bpp <= 2 || (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
+        (p->bpp <= 2 ||
+         (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
+         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
         ULONG rb = ((ULONG)w + 7) >> 3, k, fgv, bgv;
         UBYTE invb = (dm & INVERSVID) ? 0xff : 0;
         LONG sbit0 = t->srcBit + (bx0 - ox - t->tx);

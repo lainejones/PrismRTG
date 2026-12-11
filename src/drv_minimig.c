@@ -34,6 +34,7 @@
 #include <libraries/configvars.h>
 #include <proto/exec.h>
 #include <proto/expansion.h>
+#include <stdio.h>
 #include <string.h>
 #include "boardops.h"
 #ifdef PRISM_DRIVER_MODULE
@@ -126,6 +127,7 @@ struct MinimigPriv {
     UWORD format;               /* FORMAT of the mode on display, 0 = none */
     UWORD addrHi;               /* the start address's high word as written */
     UWORD bltCaps, bltMaxW, bltMaxH;
+    UBYTE *stageBuf;            /* fast-RAM tile buffer for planar packing */
     UBYTE down;                 /* shut down: the Amiga picture is shown */
 #ifdef MINIMIG_FAKE
     UBYTE *fakeVram;
@@ -250,6 +252,10 @@ static void mm_Shutdown(struct PrismBoard *b)
     struct MinimigPriv *p = b->priv;
     W16(p, R_ENABLE, 0);
     p->down = TRUE;
+    if (p->stageBuf) {
+        FreeVec(p->stageBuf);
+        p->stageBuf = NULL;
+    }
 }
 
 /* ---- the blitter ------------------------------------------------------- */
@@ -261,6 +267,8 @@ static enum PrismResult mm_blit(struct PrismBoard *b, UWORD op, UWORD flags,
     struct MinimigPriv *p = b->priv;
     ULONG n = MM_BLT_SPIN;
     UWORD status;
+    if (b->flags & PBF_ACCEL_BROKEN)
+        return PR_DECLINED;
     W16(p, R_BLT_FLAGS, flags);
     W32(p, R_BLT_SRC, src);
     W32(p, R_BLT_DST, dst);
@@ -288,15 +296,21 @@ static enum PrismResult mm_blit(struct PrismBoard *b, UWORD op, UWORD flags,
             n = MM_BLT_SPIN;
             while ((R16(p, R_BLT_STAT) & BLT_STATUS_BUSY) && --n)
                 ;
+            b->flags |= PBF_ACCEL_BROKEN;
             return PR_FAILED;
         }
     }
-    return ((status >> 4) & 15) ? PR_FAILED : PR_DONE;
+    if ((status >> 4) & 15) {
+        b->flags |= PBF_ACCEL_BROKEN;
+        return PR_FAILED;
+    }
+    return PR_DONE;
 }
 
 static BOOL mm_storage(struct PrismBoard *b, const struct PrismSurface *s)
 {
-    return (s->flags & PSF_VRAM) && s->pitch <= MM_MAX_STRIDE &&
+    return !(b->flags & PBF_ACCEL_BROKEN) && (s->flags & PSF_VRAM) &&
+           s->pitch <= MM_MAX_STRIDE &&
            s->offset <= b->vramSize && s->allocation <= b->vramSize - s->offset;
 }
 
@@ -331,8 +345,6 @@ static enum PrismResult mm_fill(struct PrismBoard *b, const struct PrismSurface 
             o[1] = (UBYTE)(c >> 8);
             o[2] = (UBYTE)c;
         }
-        if (!(p->bltCaps & BLT_CAP_COPY))
-            return PR_DECLINED;
         return mm_blit(b, BC_COPY, 0, dst, dst + d->pitch, 0,
                        d->pitch, wb, h - 1, 0, 0, 0, 0);
     }
@@ -376,7 +388,9 @@ static enum PrismResult mm_line(struct PrismBoard *b, const struct PrismSurface 
     struct MinimigPriv *p = b->priv;
     ULONG dst;
     if (!(p->bltCaps & BLT_CAP_LINE) || !mm_storage(b, d) ||
-        !d->bpp || d->bpp > 4)
+        !d->bpp || d->bpp > 4 ||
+        dx < -4095 || dx > 4095 || dy < -4095 || dy > 4095 ||
+        (dy && !d->pitch))
         return PR_DECLINED;
     dst = d->offset + (ULONG)y * d->pitch + (ULONG)x * d->bpp;
     return mm_blit(b, BC_LINE, d->bpp - 1, 0, dst, 0, d->pitch, 0, 0,
@@ -390,13 +404,15 @@ static enum PrismResult mm_expand(struct PrismBoard *b, const struct PrismSurfac
 {
     struct MinimigPriv *p = b->priv;
     ULONG dst, stage = b->vramSize, rb = ((ULONG)w + 7) >> 3;
-    UWORD tile, rows, done = 0, flags = d->bpp - 1;
+    UWORD tile, rows, row, done = 0, flags;
     enum PrismResult r;
     volatile UBYTE *out = b->vram + stage;
     if (!(p->bltCaps & BLT_CAP_TEMPLATE) || !mm_storage(b, d) ||
-        !src || !w || !h || !rb || rb > MM_STAGE_SIZE ||
-        rb > p->bltMaxW || w > p->bltMaxW || d->bpp > 4)
+        !src || !w || !h || !rb || !d->bpp || d->bpp > 4 ||
+        rb > MM_STAGE_SIZE || rb > p->bltMaxW ||
+        (ULONG)w * d->bpp > p->bltMaxW)
         return PR_DECLINED;
+    flags = d->bpp - 1;
     tile = MM_STAGE_SIZE / rb;
     if (tile > p->bltMaxH) tile = p->bltMaxH;
     if (!tile) return PR_DECLINED;
@@ -404,9 +420,13 @@ static enum PrismResult mm_expand(struct PrismBoard *b, const struct PrismSurfac
     while (done < h) {
         rows = h - done;
         if (rows > tile) rows = tile;
-        for (tile = 0; tile < rows; tile++)
-            CopyMem((APTR)(src + (ULONG)(done + tile) * mod),
-                    (APTR)(out + (ULONG)tile * rb), rb);
+        if (mod == rb) {
+            CopyMem((APTR)(src + (ULONG)done * mod), (APTR)out, (ULONG)rows * rb);
+        } else {
+            for (row = 0; row < rows; row++)
+                CopyMem((APTR)(src + (ULONG)(done + row) * mod),
+                        (APTR)(out + (ULONG)row * rb), rb);
+        }
         dst = d->offset + (ULONG)(y + done) * d->pitch + (ULONG)x * d->bpp;
         r = mm_blit(b, BC_TEMPLATE, flags, stage, dst, rb, d->pitch,
                     w, rows, fg, bg, 0, 0);
@@ -469,18 +489,23 @@ static enum PrismResult mm_planar(struct PrismBoard *b, const struct PrismPlanar
     struct MinimigPriv *p = b->priv;
     const struct BitMap *bm = s->bitmap;
     ULONG stage = b->vramSize, pal_size = d->bpp == 1 ? 0 : 1024;
-    ULONG rb = ((ULONG)w + 7) >> 3, plane_size;
-    UWORD depth = bm->Depth, tile, rows, row, plane, done = 0;
-    UWORD n = depth == 8 ? 256 : (UWORD)(1 << depth);
-    UBYTE *packed = b->vram + stage + pal_size;
-    UBYTE bit;
-    UWORD px;
+    ULONG rb = ((ULONG)w + 7) >> 3, plane_size, bx0;
+    UWORD depth = bm->Depth, tile, rows, row, plane, done = 0, n;
+    UBYTE shift, rshift, tail_mask;
+    BOOL tail_next;
+    UBYTE *buf = p->stageBuf;
     enum PrismResult r;
-    if (!(p->bltCaps & BLT_CAP_PLANAR) || !mm_storage(b, d) ||
+    if (!(p->bltCaps & BLT_CAP_PLANAR) || !buf || !mm_storage(b, d) ||
         !depth || depth > 8 || (minterm & 0xf0) != 0xc0 || mask != 0xff ||
         !w || w > MM_BLT_MAX_PLANAR_W || !rb || !h ||
-        rb + 7 > p->bltMaxW || d->bpp > 4)
+        rb + 7 > p->bltMaxW || !d->bpp || d->bpp > 4)
         return PR_DECLINED;
+    bx0 = sx >> 3;
+    n = depth == 8 ? 256 : (UWORD)(1 << depth);
+    shift = sx & 7;
+    rshift = 8 - shift;
+    tail_mask = (w & 7) ? (UBYTE)(0xff << (8 - (w & 7))) : 0xff;
+    tail_next = shift && ((((ULONG)sx + w - 1) >> 3) > bx0 + rb - 1);
     tile = (MM_STAGE_SIZE - pal_size) / (ULONG)depth / rb;
     if (tile > p->bltMaxH) tile = p->bltMaxH;
     if (!tile) return PR_DECLINED;
@@ -490,24 +515,42 @@ static enum PrismResult mm_planar(struct PrismBoard *b, const struct PrismPlanar
         rows = h - done;
         if (rows > tile) rows = tile;
         plane_size = rb * rows;
-        memset(packed, 0, plane_size * depth);
         for (plane = 0; plane < depth; plane++) {
-            UBYTE *out = packed + (ULONG)plane * plane_size;
+            UBYTE *out = buf + (ULONG)plane * plane_size;
             const UBYTE *src_plane = bm->Planes[plane];
-            for (row = 0; row < rows; row++) {
-                for (px = 0; px < w; px++) {
-                    UWORD sxp = sx + px;
-                    bit = 0;
-                    if (src_plane == (const UBYTE *)-1)
-                        bit = 1;
-                    else if (src_plane)
-                        bit = (src_plane[(ULONG)(sy + done + row) * bm->BytesPerRow +
-                                         (sxp >> 3)] & (0x80 >> (sxp & 7))) != 0;
-                    if (bit)
-                        out[row * rb + (px >> 3)] |= 0x80 >> (px & 7);
+            if (!src_plane) {
+                memset(out, 0, plane_size);
+                continue;
+            }
+            if (src_plane == (const UBYTE *)-1) {
+                memset(out, 0xff, plane_size);
+            } else {
+                const UBYTE *sp = src_plane + (ULONG)(sy + done) * bm->BytesPerRow + bx0;
+                if (!shift) {
+                    if (bm->BytesPerRow == rb) {
+                        CopyMem((APTR)sp, out, plane_size);
+                    } else {
+                        for (row = 0; row < rows; row++, sp += bm->BytesPerRow, out += rb)
+                            CopyMem((APTR)sp, out, rb);
+                    }
+                } else {
+                    ULONG pair_end = tail_next ? rb : rb - 1;
+                    for (row = 0; row < rows; row++, sp += bm->BytesPerRow, out += rb) {
+                        ULONG k;
+                        for (k = 0; k < pair_end; k++)
+                            out[k] = (UBYTE)((sp[k] << shift) | (sp[k + 1] >> rshift));
+                        if (!tail_next)
+                            out[pair_end] = (UBYTE)(sp[pair_end] << shift);
+                    }
                 }
             }
+            if (tail_mask != 0xff) {
+                UBYTE *last = buf + (ULONG)plane * plane_size + rb - 1;
+                for (row = 0; row < rows; row++, last += rb)
+                    *last &= tail_mask;
+            }
         }
+        CopyMem(buf, b->vram + stage + pal_size, plane_size * depth);
         r = mm_blit(b, BC_PLANAR, d->bpp - 1, stage + pal_size,
                     d->offset + (ULONG)(dy + done) * d->pitch + (ULONG)dx * d->bpp,
                     rb, d->pitch, w, rows, 0, 0,
@@ -684,7 +727,15 @@ static BOOL mm_probe(struct PrismBoard *b)
         p->bltCaps = p->bltMaxW = p->bltMaxH = 0;
     if (p->bltCaps)
         b->vramSize -= MM_STAGE_SIZE;
-    b->flags     = (p->bltCaps & BLT_CAP_FILL) ?
+    if (p->bltCaps & BLT_CAP_PLANAR) {
+        p->stageBuf = AllocVec(MM_STAGE_SIZE, MEMF_ANY);
+        if (!p->stageBuf) {
+            p->bltCaps &= ~BLT_CAP_PLANAR;
+            puts("PrismD: Minimig planar blits on the CPU (no memory for staging buffer)");
+        }
+    } else
+        p->stageBuf = NULL;
+    b->flags     = (p->bltCaps & (BLT_CAP_FILL | BLT_CAP_LINE | BLT_CAP_TEMPLATE)) ?
                    PBF_BLIT_24 | PBF_BLIT_32 : 0;
     b->maxWidth  = MM_MAX_W;
     b->maxHeight = MM_MAX_H;
@@ -711,12 +762,16 @@ BOOL driver_probe(struct PrismBoard *b, const struct PrismDriverConfig *config)
     return mm_probe(b);
 }
 
-/* The fake frame buffer is plain fast RAM no display reads: it goes back
- * when the driver ends, shut down or not. */
+/* Fast-RAM staging and the fake frame buffer go back when the driver ends,
+ * shut down or not. */
 void driver_retain(void)
 {
-#ifdef MINIMIG_FAKE
     struct MinimigPriv *p = &priv;
+    if (p->stageBuf) {
+        FreeVec(p->stageBuf);
+        p->stageBuf = NULL;
+    }
+#ifdef MINIMIG_FAKE
     if (p->fakeVram) {
         FreeVec(p->fakeVram);
         p->fakeVram = NULL;
