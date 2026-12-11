@@ -223,12 +223,24 @@ int main(void)
             bm.Planes[0]=up0; bm.Planes[1]=NULL;
             bm.Planes[2]=up1; bm.Planes[3]=(PLANEPTR)-1;
             for(sx=1;sx<8;sx++) for(w=1;w<=17;w+=4){
+                const UBYTE *staged=b.vram+b.vramSize+1024;
+                ULONG rb=(w+7)>>3,ps=rb*4;
+                UBYTE tmask=(UBYTE)(0xff<<(8-(w&7)));
+                UWORD pl,rw;
                 assert(board_planar(&b,&pu,&d16,sx,0,2,1,w,4,0xc0,0xff)==PR_DONE);
+                for(pl=0;pl<4;pl++) for(rw=0;rw<4;rw++)
+                    assert((staged[pl*ps+rw*rb+rb-1]&~tmask)==0);
                 rplanar(&pu,&d16,sx,0,2,1,w,4); stage_expected();
             }
             /* Byte-aligned sx == 0 with BytesPerRow > rb (interleaved/wider source) */
-            assert(board_planar(&b,&pu,&d16,0,0,2,1,13,4,0xc0,0xff)==PR_DONE);
-            rplanar(&pu,&d16,0,0,2,1,13,4); stage_expected();
+            {
+                const UBYTE *staged=b.vram+b.vramSize+1024;
+                UWORD pl,rw;
+                assert(board_planar(&b,&pu,&d16,0,0,2,1,13,4,0xc0,0xff)==PR_DONE);
+                for(pl=0;pl<4;pl++) for(rw=0;rw<4;rw++)
+                    assert((staged[pl*8+rw*2+1]&0x07)==0);
+                rplanar(&pu,&d16,0,0,2,1,13,4); stage_expected();
+            }
         }
 
         /* Multi-tile planar blit (h > tile in MM_STAGE_SIZE = 8192). */

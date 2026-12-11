@@ -34,6 +34,7 @@
 #include <libraries/configvars.h>
 #include <proto/exec.h>
 #include <proto/expansion.h>
+#include <stdio.h>
 #include <string.h>
 #include "boardops.h"
 #ifdef PRISM_DRIVER_MODULE
@@ -490,7 +491,7 @@ static enum PrismResult mm_planar(struct PrismBoard *b, const struct PrismPlanar
     ULONG stage = b->vramSize, pal_size = d->bpp == 1 ? 0 : 1024;
     ULONG rb = ((ULONG)w + 7) >> 3, plane_size, bx0;
     UWORD depth = bm->Depth, tile, rows, row, plane, done = 0, n;
-    UBYTE shift, rshift;
+    UBYTE shift, rshift, tail_mask;
     BOOL tail_next;
     UBYTE *buf = p->stageBuf;
     enum PrismResult r;
@@ -503,6 +504,7 @@ static enum PrismResult mm_planar(struct PrismBoard *b, const struct PrismPlanar
     n = depth == 8 ? 256 : (UWORD)(1 << depth);
     shift = sx & 7;
     rshift = 8 - shift;
+    tail_mask = (w & 7) ? (UBYTE)(0xff << (8 - (w & 7))) : 0xff;
     tail_next = shift && ((((ULONG)sx + w - 1) >> 3) > bx0 + rb - 1);
     tile = (MM_STAGE_SIZE - pal_size) / (ULONG)depth / rb;
     if (tile > p->bltMaxH) tile = p->bltMaxH;
@@ -518,7 +520,9 @@ static enum PrismResult mm_planar(struct PrismBoard *b, const struct PrismPlanar
             const UBYTE *src_plane = bm->Planes[plane];
             if (!src_plane) {
                 memset(out, 0, plane_size);
-            } else if (src_plane == (const UBYTE *)-1) {
+                continue;
+            }
+            if (src_plane == (const UBYTE *)-1) {
                 memset(out, 0xff, plane_size);
             } else {
                 const UBYTE *sp = src_plane + (ULONG)(sy + done) * bm->BytesPerRow + bx0;
@@ -539,6 +543,11 @@ static enum PrismResult mm_planar(struct PrismBoard *b, const struct PrismPlanar
                             out[pair_end] = (UBYTE)(sp[pair_end] << shift);
                     }
                 }
+            }
+            if (tail_mask != 0xff) {
+                UBYTE *last = buf + (ULONG)plane * plane_size + rb - 1;
+                for (row = 0; row < rows; row++, last += rb)
+                    *last &= tail_mask;
             }
         }
         CopyMem(buf, b->vram + stage + pal_size, plane_size * depth);
@@ -718,8 +727,14 @@ static BOOL mm_probe(struct PrismBoard *b)
         p->bltCaps = p->bltMaxW = p->bltMaxH = 0;
     if (p->bltCaps)
         b->vramSize -= MM_STAGE_SIZE;
-    p->stageBuf = (p->bltCaps & BLT_CAP_PLANAR) ?
-                  AllocVec(MM_STAGE_SIZE, MEMF_ANY) : NULL;
+    if (p->bltCaps & BLT_CAP_PLANAR) {
+        p->stageBuf = AllocVec(MM_STAGE_SIZE, MEMF_ANY);
+        if (!p->stageBuf) {
+            p->bltCaps &= ~BLT_CAP_PLANAR;
+            puts("PrismD: Minimig planar blits on the CPU (no memory for staging buffer)");
+        }
+    } else
+        p->stageBuf = NULL;
     b->flags     = (p->bltCaps & (BLT_CAP_FILL | BLT_CAP_LINE | BLT_CAP_TEMPLATE)) ?
                    PBF_BLIT_24 | PBF_BLIT_32 : 0;
     b->maxWidth  = MM_MAX_W;
