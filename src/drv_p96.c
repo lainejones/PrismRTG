@@ -281,6 +281,7 @@ static void init_boardinfo(struct P96Priv *p)
     bi->FillRect = bi->FillRectDefault = cpu_fill;
     bi->BlitRect = bi->BlitRectDefault = cpu_copy;
     bi->BlitTemplate = bi->BlitTemplateDefault = rtg_template_default;
+    bi->BlitRectNoMaskComplete = bi->BlitRectNoMaskCompleteDefault = rtg_blit_nomask_default;
     bi->GetVSyncState = vsync_state;
     bi->EnableSoftSprite = bi->EnableSoftSpriteDefault = soft_sprite;
     bi->BlitPlanar2ChunkyDefault = rtg_planar_chunky;

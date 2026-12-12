@@ -78,6 +78,56 @@ void rtg_template_default(struct BoardInfo *bi __asm("a0"),struct RenderInfo *ri
         }
     }
 }
+static UBYTE rtg_rop_byte(UBYTE s,UBYTE d,UBYTE op)
+{
+    switch(op & 15) {
+    case 0:  return 0;
+    case 1:  return (UBYTE)~(s | d);
+    case 2:  return (UBYTE)(d & ~s);
+    case 3:  return (UBYTE)~s;
+    case 4:  return (UBYTE)(s & ~d);
+    case 5:  return (UBYTE)~d;
+    case 6:  return (UBYTE)(s ^ d);
+    case 7:  return (UBYTE)~(s & d);
+    case 8:  return (UBYTE)(s & d);
+    case 9:  return (UBYTE)~(s ^ d);
+    case 10: return d;
+    case 11: return (UBYTE)(~s | d);
+    case 12: return s;
+    case 13: return (UBYTE)(~d | s);
+    case 14: return (UBYTE)(s | d);
+    default: return 0xff;
+    }
+}
+/* BlitRectNoMaskCompleteDefault: fallback when a UAE/P96 ROM stub declines
+ * BlitRectNoMaskComplete (returning 0 jumps here with the original regs). */
+void rtg_blit_nomask_default(struct BoardInfo *bi __asm("a0"),struct RenderInfo *src __asm("a1"),
+    struct RenderInfo *dst __asm("a2"),WORD sx __asm("d0"),WORD sy __asm("d1"),
+    WORD dx __asm("d2"),WORD dy __asm("d3"),WORD w __asm("d4"),WORD h __asm("d5"),
+    UBYTE op __asm("d6"),RGBFTYPE fmt __asm("d7"))
+{
+    UBYTE bpp=rtg_bpp(fmt);
+    LONG bytes,row,step,n,i;
+    const UBYTE *s0;
+    UBYTE *d0;
+    BOOL rev_y,rev_x;
+    rtg_wait(bi);
+    if(!bpp || w<=0 || h<=0 || op>15) return;
+    bytes=(LONG)w*bpp;
+    s0=(const UBYTE *)src->Memory+(LONG)sy*src->BytesPerRow+(LONG)sx*bpp;
+    d0=(UBYTE *)dst->Memory+(LONG)dy*dst->BytesPerRow+(LONG)dx*bpp;
+    rev_y=d0>s0 && d0<s0+(LONG)(h-1)*src->BytesPerRow+bytes;
+    rev_x=d0>s0 && d0<s0+bytes;
+    row=rev_y ? h-1 : 0;
+    step=rev_y ? -1 : 1;
+    for(n=0;n<h;n++,row+=step) {
+        const UBYTE *sr=(const UBYTE *)src->Memory+(LONG)(sy+row)*src->BytesPerRow+(LONG)sx*bpp;
+        UBYTE *dr=(UBYTE *)dst->Memory+(LONG)(dy+row)*dst->BytesPerRow+(LONG)dx*bpp;
+        if(op==12) memmove(dr,sr,(ULONG)bytes);
+        else if(rev_x) for(i=bytes;i-->0;) dr[i]=rtg_rop_byte(sr[i],dr[i],op);
+        else for(i=0;i<bytes;i++) dr[i]=rtg_rop_byte(sr[i],dr[i],op);
+    }
+}
 static UBYTE rtg_index(const struct BitMap *bm,UWORD x,UWORD y)
 {
     UBYTE i,v=0,bit=0x80>>(x&7);
@@ -195,15 +245,17 @@ enum PrismResult rtg_copy(struct PrismBoard *b,const struct PrismSurface *s,
 }
 /* A minterm blit between two surfaces with the card's BlitRectNoMaskComplete,
  * which takes BltBitMap's minterm as an opcode (its upper four bits, the way
- * Picasso96 passes it: 12 = copy, 6 = XOR). At 24/32 bit UAE's card gets
- * opcodes 4, 5 and 13 (S&~D, ~D, S|~D) wrong on a quarter of the bytes
- * (ropcheck, every UAE machine of the gate): those stay on the CPU there. */
+ * Picasso96 passes it: 12 = copy, 6 = XOR). At 15, 24 and 32 bit UAE's card
+ * masks ~D with its colour-bit mask for opcodes 4, 5 and 13 (S&~D, ~D, S|~D)
+ * instead of pure bitwise inversion: those stay on the CPU there. */
 enum PrismResult rtg_rop(struct PrismBoard *b,const struct PrismSurface *s,
     const struct PrismSurface *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt)
 {
     struct BoardInfo *bi=b->priv;struct RenderInfo rs,rd;
     UBYTE op=(UBYTE)((mt>>4)&15);
-    if(d->bpp>=3 && (op==4 || op==5 || op==13))
+    BOOL masked=d->bpp>=3 || d->format==PF_RGB555BE ||
+                d->format==PF_RGB555LE || d->format==PF_BGR555LE;
+    if(masked && (op==4 || op==5 || op==13))
         return PR_DECLINED;
     if((b->flags & PBF_BANKED) || (bi->Flags & BIF_NOBLITTER) || !bi->WaitBlitter ||
        !bi->BlitRectNoMaskComplete || bi->BlitRectNoMaskComplete==bi->BlitRectNoMaskCompleteDefault ||
@@ -261,7 +313,14 @@ enum PrismResult rtg_planar(struct PrismBoard *b,const struct PrismPlanar *s,
 ULONG rtg_pitch(struct PrismBoard *b,UWORD w,UWORD h,UBYTE f)
 {
     struct BoardInfo *bi=b->priv;ULONG pitch;
-    if(f>=PF_COUNT || !(b->formats & PF_BIT(f)) || !bi->CalculateBytesPerRow) return 0;
+    if(f>=PF_COUNT) return 0;
+    /* Hardware YUV 4:2:2 overlay sources (never in b->formats) live in VRAM:
+     * two bytes per pixel, whole four-byte macropixel pairs per row. */
+    if(f==PF_YUV_CGX && b->overlaySet) {
+        pitch=(((ULONG)w+1)&~1UL)*2;
+        return !w || !h || pitch>32767 ? 0 : pitch;
+    }
+    if(!(b->formats & PF_BIT(f)) || !bi->CalculateBytesPerRow) return 0;
     pitch=bi->CalculateBytesPerRow(bi,w,h,NULL,rtg_formats[f]);
     return pitch>32767 || pitch<(ULONG)w*board_bpp(f) ? 0 : pitch;
 }

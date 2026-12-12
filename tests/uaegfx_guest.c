@@ -135,6 +135,49 @@ static void exercise(struct PrismBoard *b)
         sprintf(message, "OK %u-bit pitch=%lu format=%u\n", bpp*8, (unsigned long)m.bytesPerRow, m.format);
         emit(message);
     }
+    /* Optional 15-bit mode if enabled in UAE RTG settings */
+    if (p->pf15 != PF_COUNT) {
+        struct PrismMode m15 = { 640, 480, p->pf15, 0, 0, 0 };
+        if (!b->checkMode(b, &m15) || !b->setMode(b, &m15)) {
+            emit("FAIL 15-bit mode\n"); return;
+        }
+        emit("OK 15-bit\n");
+    }
+    /* Oversized pitchPixels panning, hardware split and YUV overlay when offered */
+    if (p->pf[2] != PF_COUNT && b->vramSize >= 1024UL * 480UL * 2UL) {
+        struct PrismMode big = { 640, 480, p->pf[2], 0, 0, 1024 };
+        if (!b->checkMode(b, &big) || big.bytesPerRow != 2048 || !b->setMode(b, &big)) {
+            emit("FAIL pitchPixels\n"); return;
+        }
+        b->setDisplayStart(b, 2048 * 10 + 32 * 2);
+        emit("OK pitchPixels\n");
+    }
+    if (b->setSplit && p->pf[2] != PF_COUNT && b->vramSize >= 640UL * 480UL * 4UL) {
+        struct PrismMode m2 = { 640, 480, p->pf[2], 0, 0, 0 };
+        if (!b->setMode(b, &m2) ||
+            b->setSplit(b, 640UL * 480UL * 2UL, 64, 120) ||
+            !b->setSplit(b, 640UL * 480UL * 2UL, 0, 120) ||
+            !b->setSplit(b, 0, 0, 0)) {
+            emit("FAIL split\n"); return;
+        }
+        emit("OK split\n");
+    }
+    if (b->overlaySet && b->overlayOff && p->pf[2] != PF_COUNT &&
+        b->vramSize >= 640UL * 480UL * 2UL + 320UL * 200UL * 2UL) {
+        struct PrismMode m2 = { 640, 480, p->pf[2], 0, 0, 0 };
+        struct PrismOverlay ov;
+        memset(&ov, 0, sizeof(ov));
+        ov.srcOff = 640UL * 480UL * 2UL; ov.srcPitch = 640;
+        ov.srcW = 320; ov.srcH = 200; ov.srcFormat = PF_YUV_CGX;
+        ov.screenBpp = 2; ov.dstX = 32; ov.dstY = 32; ov.dstW = 320; ov.dstH = 200;
+        if (!b->setMode(b, &m2) || !b->overlaySet(b, &ov)) {
+            emit("FAIL overlay\n"); return;
+        }
+        ov.dstX = 64; ov.dstY = 48;
+        if (!b->overlaySet(b, &ov)) { emit("FAIL overlay move\n"); return; }
+        b->overlayOff(b);
+        emit("OK overlay\n");
+    }
     /* Exercise the ROM fallback callbacks even if the host always blits. */
     {
         UBYTE pixels[32], expected[32];
@@ -150,6 +193,11 @@ static void exercise(struct PrismBoard *b)
         p->bi.BlitRectDefault(&p->bi, &ri, 0, 0, 0, 1, 8, 2, 255, RGBFB_CLUT);
         if (memcmp(pixels, expected, sizeof(pixels))) {
             emit("FAIL copy fallback\n"); return;
+        }
+        p->bi.BlitRectNoMaskCompleteDefault(&p->bi, &ri, &ri, 0, 0, 0, 2, 8, 1, 6, RGBFB_CLUT);
+        for (i = 0; i < 8; i++) expected[16 + i] ^= expected[i];
+        if (memcmp(pixels, expected, sizeof(pixels))) {
+            emit("FAIL nomask fallback\n"); return;
         }
     }
     b->shutdown(b);
