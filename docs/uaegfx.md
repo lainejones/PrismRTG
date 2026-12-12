@@ -41,12 +41,14 @@ interface is installed.
 
 Prism builds its own virtual modes at nominal 60 Hz within the emulator's
 reported dimensions and available memory. It uses tightly packed bitmap
-rows and one enabled format per byte depth (8, 16, 24 and 32 bits). It does
-not import P96 mode files or use the generic adapter's mode selection.
-Host refresh and presentation remain emulator settings.
+rows (and wider virtual rows via `pitchPixels` for oversized autoscroll and
+span screens) and one enabled format per depth slot (8, 15, 16, 24 and 32
+bits). It does not import P96 mode files or use the generic adapter's mode
+selection. Host refresh and presentation remain emulator settings.
 
-Palette changes, display switching, panning, fills, overlapping copies
-and hardware sprites use UAE host operations. Fill and copy have CPU
+Palette changes, display switching, panning, fills, overlapping copies,
+colour-expanded text (8, 15, 16, 24 and 32 bits) and hardware sprites use
+UAE host operations. Fill, copy, template and minterm blits all install CPU
 fallbacks if UAE declines an operation. Plain planar copies use the host
 hook when a startup probe (#9) confirms its output in each direct-colour format;
 missing or broken hooks use a CPU fallback. Other drawing uses Prism's core.
@@ -58,11 +60,14 @@ does not use shadow mode. The hardware cursor takes pointers up to 32x64
 pixels and is used when WinUAE or Amiberry provides one; a wider pointer is
 drawn by the software pointer. Without it, for example
 with WinUAE's hardware sprite turned off or in the libretro build, Prism
-draws its software pointer into the shown bitmap. The experimental
-compositor (#10) supplies vertical RTG screen dragging (`DRAGGING=ON`) and
-RGB/CLUT P96 memory-window PIPs. It does not use UAE's host overlay or
-split hooks. There is no multi-board support, and compatibility with every
-UAE fork or version is not implied. See
+draws its software pointer into the shown bitmap. When UAE advertises
+`BIF_VGASCREENSPLIT`, vertical RTG screen dragging (`DRAGGING=ON`) uses
+`SetSplitPosition` directly without software composition (falling back to
+the compositor for mixed formats or overlaid PIPs). When UAE advertises
+`BIF_VIDEOWINDOW`, `PF_YUV_CGX` (`RGBFB_Y4U2V2`) video overlays use UAE's
+`SFT_MEMORYWINDOW` feature directly; other PIP formats and edge-clipped
+overlays stay on Prism's compositor. There is no multi-board support, and
+compatibility with every UAE fork or version is not implied. See
 [driver architecture](driver-architecture.md) for the pointer, composition
 costs and PIP limits.
 
