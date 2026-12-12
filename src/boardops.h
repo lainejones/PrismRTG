@@ -71,6 +71,18 @@ struct PrismOps {
      * whose board can't draw it, or only part, declines (no writes). */
     enum PrismResult (*ellipse)(struct PrismBoard *, const struct PrismSurface *,
         WORD, WORD, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG);
+    /* Added in 1.6: RectFill with an area pattern, one clip rectangle
+     * x, y, w, h of the surface. rows holds the pattern's nrows words
+     * (a power of two, 1 to 256), bit 15 the leftmost pixel. Pixel
+     * (x + i, y + j) takes bit 15 - ((xoff + i) & 15) of row
+     * (yoff + j) & (nrows - 1): a set bit is fg, a clear one bg, or left
+     * as it is when transparent (JAM1). xoff < 16 and yoff < nrows; fg and
+     * bg are pixels as for expand. PrismD has already applied INVERSVID to
+     * the rows; complement and partial write masks never reach the driver.
+     * A driver that can't, declines (no writes). */
+    enum PrismResult (*pattern)(struct PrismBoard *, const struct PrismSurface *,
+        UWORD, UWORD, UWORD, UWORD, const UWORD *, UWORD, UWORD, UWORD,
+        ULONG, ULONG, BOOL);
 #ifdef PRISM_ABI_PROBE
     BOOL (*future)(struct PrismBoard *);     /* test only: an operation added later */
 #endif
@@ -99,4 +111,6 @@ enum PrismResult board_planar_mask(struct PrismBoard *, const struct PrismPlanar
     const UBYTE *, ULONG);
 enum PrismResult board_ellipse(struct PrismBoard *, const struct PrismSurface *,
     WORD, WORD, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG);
+enum PrismResult board_pattern(struct PrismBoard *, const struct PrismSurface *,
+    UWORD, UWORD, UWORD, UWORD, const UWORD *, UWORD, UWORD, UWORD, ULONG, ULONG, BOOL);
 #endif

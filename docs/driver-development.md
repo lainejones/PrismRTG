@@ -228,6 +228,18 @@ own midpoint ellipse, so the board's result matches the CPU's and the
 ROM's. Complement and partial write masks never reach the driver; PrismD
 draws those dots itself.
 
+`pattern` (optional, from 1.6, called only through `BOARD_CAN`) fills one
+clip rectangle of a `RectFill` with an area pattern: the pattern's rows
+(a power of two, 1 to 256 words, bit 15 the leftmost pixel), the bit and
+row of the rectangle's first pixel inside the pattern (`xoff` < 16,
+`yoff` < rows), and the pens as for `expand`, opaque (JAM2) or
+transparent (JAM1). PrismD has applied INVERSVID to the rows already;
+complement and partial write masks never reach the driver. Without it
+PrismD hands such a fill to `expand` as a template band of up to 32 rows,
+one band at a time, so a board that can repeat a pattern itself saves a
+clip pass and an upload per band. A rectangle the driver declines is
+drawn the old way.
+
 Results:
 
 | Result | Meaning | What PrismD does |

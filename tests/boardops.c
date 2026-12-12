@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Stefan Reinauer */
 #include <assert.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include "boardops.h"
@@ -25,9 +26,19 @@ static enum PrismResult mock_ellipse(struct PrismBoard *b,const struct PrismSurf
     assert(cx==-5 && cy==20 && a==20 && bb==10 && x0==0 && y0==10 && x1==15 && y1==15);
     calls++;return result;
 }
+static const UWORD pat4[4]={0x5555,0xaaaa,0xff00,0x00ff};
+static enum PrismResult mock_pattern(struct PrismBoard *b,const struct PrismSurface *s,
+    UWORD x,UWORD y,UWORD w,UWORD h,const UWORD *rows,UWORD nrows,UWORD xoff,UWORD yoff,
+    ULONG fg,ULONG bg,BOOL tr)
+{
+    (void)b;(void)s;
+    assert(x==8 && y==4 && w==16 && h==12 && rows==pat4 && nrows==4 && xoff==3 && yoff==2 &&
+           fg==0x1234 && bg==0x5678 && tr);
+    calls++;return result;
+}
 int main(void)
 {
-    struct PrismOps ops={.fill=mock_fill,.copy=mock_copy,.ellipse=mock_ellipse};
+    struct PrismOps ops={.fill=mock_fill,.copy=mock_copy,.ellipse=mock_ellipse,.pattern=mock_pattern};
     struct PrismBoard b;
     struct PrismSurface s={NULL,0,2048,128,64,16,PF_RGB565BE,2,PSF_VRAM},d=s;
     memset(&b,0,sizeof(b));b.ops=&ops;
@@ -53,6 +64,18 @@ int main(void)
     assert(board_ellipse(&b,&s,-5,20,20,10,0,10,15,15,0)==PR_DONE && calls==4);
     assert(board_ellipse(&b,&s,-5,20,20,10,0,10,15,16,0)==PR_DECLINED && calls==4);
     assert(board_ellipse(&b,&s,-5,20,20,10,15,10,0,15,0)==PR_DECLINED && calls==4);
+    /* pattern: called only with a whole rectangle in the surface and a
+     * pattern of 1 to 256 rows, a power of two, its first bit and row in it */
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,4,3,2,0x1234,0x5678,TRUE)==PR_DONE && calls==5);
+    assert(board_pattern(&b,&s,8,4,16,61,pat4,4,3,2,0x1234,0x5678,TRUE)==PR_DECLINED);
+    assert(board_pattern(&b,&s,8,4,16,12,NULL,4,3,2,0x1234,0x5678,TRUE)==PR_DECLINED);
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,3,3,2,0x1234,0x5678,TRUE)==PR_DECLINED);
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,0,0,0,0x1234,0x5678,TRUE)==PR_DECLINED);
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,512,3,2,0x1234,0x5678,TRUE)==PR_DECLINED);
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,4,16,2,0x1234,0x5678,TRUE)==PR_DECLINED);
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,4,3,4,0x1234,0x5678,TRUE)==PR_DECLINED && calls==5);
+    b.opsSize=offsetof(struct PrismOps,pattern);
+    assert(board_pattern(&b,&s,8,4,16,12,pat4,4,3,2,0x1234,0x5678,TRUE)==PR_DECLINED && calls==5);
     b.opsSize=0;calls=3;
     result=PR_RETRY;
     assert(board_fill(&b,&s,0,0,32,16,0)==PR_RETRY && calls==4);

@@ -849,6 +849,18 @@ enum PrismResult pbm_hw_ellipse(struct PBitMap *p,WORD cx,WORD cy,WORD a,WORD b,
     return pbm_result(p,board_ellipse(B,&s,cx,cy,(UWORD)a,(UWORD)b,(UWORD)x0,(UWORD)y0,(UWORD)x1,(UWORD)y1,c),
         (ULONG)x0*p->bpp,y0,(ULONG)(x1-x0+1)*p->bpp,y1-y0+1);
 }
+/* RectFill with an area pattern: one clip rectangle (board_pattern checks the pattern) */
+enum PrismResult pbm_hw_pattern(struct PBitMap *p,UWORD x,UWORD y,UWORD w,UWORD h,
+    const UWORD *rows,UWORD nrows,UWORD xoff,UWORD yoff,ULONG fg,ULONG bg,BOOL tr)
+{
+    struct PrismBoard *B = p->bd;
+    struct PrismSurface s;
+    if ((B->flags & PBF_PRESENT) || !p->inVram || !BOARD_CAN(B, pattern) || !pbm_upload_rows(p,y,h))
+        return PR_DECLINED;
+    pbm_surface(p,&s);
+    return pbm_result(p,board_pattern(B,&s,x,y,w,h,rows,nrows,xoff,yoff,fg,bg,tr),
+        (ULONG)x*p->bpp,y,(ULONG)w*p->bpp,h);
+}
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *src,struct PBitMap *p,
     UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt,UBYTE mask)
 {

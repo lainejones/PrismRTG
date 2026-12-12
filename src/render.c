@@ -1419,6 +1419,8 @@ static void solid_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 
 void blt_template(struct RastPort *rp, const UBYTE *src, WORD srcBit, WORD srcMod,
                   WORD x, WORD y, WORD w, WORD h);
+static BOOL rectfill_pattern(struct RastPort *rp, struct FillCtx *f, WORD x0, WORD y0, WORD x1, WORD y1,
+                             WORD rows, WORD band, WORD words);
 
 static void do_rectfill(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
                         const UBYTE *tmask, UWORD tbpr)
@@ -1452,6 +1454,9 @@ static void do_rectfill(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
         UWORD *t;
         while (band < 32 && band < h)
             band <<= 1;
+        /* a board with a pattern operation: one clip pass, no template */
+        if (rectfill_pattern(rp, &f, x0, y0, x1, y1, rows, band, words))
+            return;
         if ((t = AllocVec((ULONG)words * 2 * band, MEMF_ANY))) {
             for (j = 0; j < band; j++) {
                 UWORD pat = rp->AreaPtrn[(y0 + j) & (rows - 1)];
@@ -2694,6 +2699,41 @@ struct TmplCtx {
 /* the piece's template, byte aligned, for the board's colour expansion */
 static UBYTE xtmpl[8192];
 
+/* The RastPort's pens as the board's expand and pattern operations take
+ * them: the pixel as the 68k stores it */
+static inline __attribute__((always_inline)) void tmpl_pens(struct PBitMap *p, const struct RastPort *rp,
+                                                            ULONG *fgv, ULONG *bgv)
+{
+    if (p->bpp == 4) {
+        /* 32-bit: the four VRAM bytes, as the 68k stores the pixel */
+        UBYTE e[4] = { 0, 0, 0, 0 };
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
+        *fgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
+        *bgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
+    } else if (p->bpp == 3) {
+        /* 24-bit: the three VRAM bytes as $00b0b1b2 */
+        UBYTE e[4] = { 0, 0, 0, 0 };
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
+        *fgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
+        *bgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
+    } else {
+        *fgv = pixval(p, rp->FgPen);
+        *bgv = pixval(p, rp->BgPen);
+    }
+}
+
+/* the board can expand or pattern-fill on this bitmap in this draw mode */
+static inline __attribute__((always_inline)) BOOL tmpl_board(struct PBitMap *p, const struct RastPort *rp,
+                                                             LONG area)
+{
+    return p->inVram && rp->Mask == 0xff && !(rp->DrawMode & COMPLEMENT) && area >= 64 &&
+        (p->bpp <= 2 ||
+         (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
+         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)));
+}
+
 static void tmpl_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                     WORD ox, WORD oy, void *ctx)
 {
@@ -2704,32 +2744,11 @@ static void tmpl_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 
     /* On the card's blitter (Cirrus colour expansion): JAM1 = transparent,
      * JAM2 = opaque, INVERSVID = the template inverted. */
-    if (BOARD_CAN(p->bd, expand) && p->inVram && rp->Mask == 0xff && !(dm & COMPLEMENT) &&
-        (LONG)w * h >= 64 &&
-        (p->bpp <= 2 ||
-         (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
-         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
+    if (BOARD_CAN(p->bd, expand) && tmpl_board(p, rp, (LONG)w * h)) {
         ULONG rb = ((ULONG)w + 7) >> 3, k, fgv, bgv;
         UBYTE invb = (dm & INVERSVID) ? 0xff : 0;
         LONG sbit0 = t->srcBit + (bx0 - ox - t->tx);
-        if (p->bpp == 4) {
-            /* 32-bit: the four VRAM bytes, as the 68k stores the pixel */
-            UBYTE e[4] = { 0, 0, 0, 0 };
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
-            fgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
-            bgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
-        } else if (p->bpp == 3) {
-            /* 24-bit: the three VRAM bytes as $00b0b1b2 */
-            UBYTE e[4] = { 0, 0, 0, 0 };
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
-            fgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
-            bgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
-        } else {
-            fgv = pixval(p, rp->FgPen);
-            bgv = pixval(p, rp->BgPen);
-        }
+        tmpl_pens(p, rp, &fgv, &bgv);
         if (!invb && !(sbit0 & 7) && sbit0 >= 0) {
             /* byte-aligned (unclipped text always is): the template rows
              * go to the chip as they are */
@@ -2768,6 +2787,101 @@ void blt_template(struct RastPort *rp, const UBYTE *src, WORD srcBit, WORD srcMo
     t.tx = x;
     t.ty = y;
     clip_rp_q(rp, x, y, x + w - 1, y + h - 1, tmpl_cb, &t, (LONG)w * h <= QUICK_AREA);
+}
+
+/* ---- RectFill with an area pattern on a board with a pattern operation ---
+ * The band path (do_rectfill) builds a template band of 32 rows and hands
+ * it over once per band, so a rectangle of height h pays h / 32 clip
+ * passes, template uploads and expand setups. Here the whole rectangle is
+ * one clip pass, and each piece goes to the board with the pattern words
+ * themselves. A piece the board declines is drawn from a template band as
+ * before, built on the first decline. */
+struct PatCtx {
+    struct RastPort *rp;
+    struct FillCtx *f;           /* for the pixel path, if no memory     */
+    UWORD *t;                    /* template band, or NULL until needed  */
+    WORD  rows, band, words;     /* pattern rows, band rows, words a row */
+    WORD  x0, y0;                /* rp coords of the rectangle           */
+};
+
+static UWORD patinv[256];        /* INVERSVID: the pattern inverted      */
+
+static void pattern_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
+                       WORD ox, WORD oy, void *ctx)
+{
+    struct PatCtx *c = ctx;
+    struct RastPort *rp = c->rp;
+    struct TmplCtx t;
+    WORD w = bx1 - bx0 + 1, h = by1 - by0 + 1, y, n, j, k;
+    UBYTE dm = rp->DrawMode;
+
+    if (BOARD_CAN(p->bd, pattern) && tmpl_board(p, rp, (LONG)w * h)) {
+        const UWORD *pr = rp->AreaPtrn;
+        ULONG fgv, bgv;
+        tmpl_pens(p, rp, &fgv, &bgv);
+        if (dm & INVERSVID) {
+            for (j = 0; j < c->rows; j++)
+                patinv[j] = (UWORD)~pr[j];
+            pr = patinv;
+        }
+        /* the pattern is anchored at the RastPort's origin */
+        if (pbm_hw_pattern(p, bx0, by0, w, h, pr, c->rows, (bx0 - ox) & 15, (by0 - oy) & (c->rows - 1),
+                           fgv, bgv, !(dm & JAM2)) == PR_DONE)
+            return;
+    }
+    if (!c->t) {
+        /* the band of do_rectfill: rows from y0, rotated so bit 0 is x0 */
+        UWORD sh = c->x0 & 15;
+        if (!(c->t = AllocVec((ULONG)c->words * 2 * c->band, MEMF_ANY))) {
+            fill_cb(p, bx0, by0, bx1, by1, ox, oy, c->f);
+            return;
+        }
+        for (j = 0; j < c->band; j++) {
+            UWORD pat = rp->AreaPtrn[(c->y0 + j) & (c->rows - 1)];
+            if (sh)
+                pat = (UWORD)((pat << sh) | (pat >> (16 - sh)));
+            for (k = 0; k < c->words; k++)
+                c->t[(LONG)j * c->words + k] = pat;
+        }
+    }
+    /* the band is a whole number of pattern heights: any template row
+     * congruent to the piece's row mod rows starts it */
+    t.rp = rp;
+    t.src = (const UBYTE *)c->t;
+    t.srcBit = 0;
+    t.srcMod = c->words * 2;
+    t.tx = c->x0;
+    for (y = by0; y <= by1; y += n) {
+        WORD skip = (y - oy - c->y0) & (c->rows - 1);
+        n = c->band - skip;
+        if (n > by1 - y + 1)
+            n = by1 - y + 1;
+        t.ty = y - oy - skip;
+        tmpl_cb(p, bx0, y, bx1, y + n - 1, ox, oy, &t);
+    }
+}
+
+/* TRUE: drawn (do_rectfill's pattern case, band rows a whole number of
+ * pattern heights); FALSE: the bitmap's board has no pattern operation */
+static BOOL rectfill_pattern(struct RastPort *rp, struct FillCtx *f, WORD x0, WORD y0, WORD x1, WORD y1,
+                             WORD rows, WORD band, WORD words)
+{
+    struct PBitMap *p = pbm_get(rp->BitMap);
+    struct PatCtx c;
+    if (!p || !BOARD_CAN(p->bd, pattern))
+        return FALSE;
+    c.rp = rp;
+    c.f = f;
+    c.t = NULL;
+    c.rows = rows;
+    c.band = band;
+    c.words = words;
+    c.x0 = x0;
+    c.y0 = y0;
+    clip_rp_q(rp, x0, y0, x1, y1, pattern_cb, &c, (LONG)(x1 - x0 + 1) * (y1 - y0 + 1) <= QUICK_AREA);
+    if (c.t)
+        FreeVec(c.t);
+    return TRUE;
 }
 
 /* BltTemplate(src a0, xSrc d0, srcMod d1, rp a1, xDest d2, yDest d3,
