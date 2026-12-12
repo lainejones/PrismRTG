@@ -849,6 +849,35 @@ enum PrismResult pbm_hw_ellipse(struct PBitMap *p,WORD cx,WORD cy,WORD a,WORD b,
     return pbm_result(p,board_ellipse(B,&s,cx,cy,(UWORD)a,(UWORD)b,(UWORD)x0,(UWORD)y0,(UWORD)x1,(UWORD)y1,c),
         (ULONG)x0*p->bpp,y0,(ULONG)(x1-x0+1)*p->bpp,y1-y0+1);
 }
+/* BitMapScale's repeated rows: k rows y0, y0+n, y0+2n, ... each copied to
+ * the n-1 rows below it, by n-1 board copies inside one view of the
+ * bitmap whose rows are n rows long: in it row i holds bitmap rows
+ * y0+i*n .. y0+i*n+n-1 side by side, so bitmap row y0+i*n+j is at x + j
+ * rows' width. One surface, two rectangles that never overlap, as the copy
+ * contract asks. Direct VRAM only: shadowed or composited screens keep the
+ * CPU path. */
+enum PrismResult pbm_hw_copy_rows(struct PBitMap *p,UWORD x,UWORD w,UWORD y0,UWORD n,UWORD k)
+{
+    struct PrismBoard *B = p->bd;
+    struct PrismSurface v;
+    ULONG pitch = (ULONG)p->bpr * n, rowpix;
+    UWORD j;
+    if (!HW_FAST(p) || !B->ops->copy || !p->bpp || p->bpr % p->bpp || n < 2 || !k || !w ||
+        (ULONG)x + w > p->w || (ULONG)y0 + (ULONG)n * k > p->h || pitch / p->bpp > 0xFFFF)
+        return PR_DECLINED;
+    rowpix = p->bpr / p->bpp;
+    hw_surface(p,&v);
+    v.memory = p->pix ? p->pix + (ULONG)y0 * p->bpr : NULL;
+    v.offset = p->vramOff + (ULONG)y0 * p->bpr;
+    v.pitch = pitch; v.width = (UWORD)(pitch / p->bpp); v.height = k;
+    v.allocation = pitch * k;
+    for (j = 1; j < n; j++) {
+        enum PrismResult r = board_copy(B,&v,&v,x,0,(UWORD)(x + j * rowpix),0,w,k);
+        if (r != PR_DONE)
+            return j == 1 ? r : PR_FAILED;   /* part done: the caller redraws them all */
+    }
+    return PR_DONE;
+}
 /* RectFill with an area pattern: one clip rectangle (board_pattern checks the pattern) */
 enum PrismResult pbm_hw_pattern(struct PBitMap *p,UWORD x,UWORD y,UWORD w,UWORD h,
     const UWORD *rows,UWORD nrows,UWORD xoff,UWORD yoff,ULONG fg,ULONG bg,BOOL tr)

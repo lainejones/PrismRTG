@@ -3322,6 +3322,77 @@ static ULONG scale_src(ULONG i, ULONG sf, ULONG df)
     return (i * sf + (sf < df ? (sf - 1) / 2 : df / 2)) / df;
 }
 
+/* BitMapScale between two chunky bitmaps of one format, a row at a time.
+ * Pixel by pixel, every destination pixel was a read and a write of its
+ * own straight in VRAM: on a Zorro II card each a bus cycle, the read with
+ * wait states, so P96Speed's 32x32 to 128x128 took 16,384 of each (34 a
+ * second on an A2000, where a Picasso II+ does 39). Now each source row is
+ * read once, in longwords, into fast RAM, each destination row is made
+ * there and written in longwords, and a row that repeats the one above
+ * reuses it. Where the destination's repeats are regular (n rows from
+ * each source row, as in an upscale by a whole factor), the board copies
+ * them on the card (pbm_hw_copy_rows) and only one row in n crosses the
+ * bus. scaleIn and scaleOut are shared: used under the lock. */
+static ULONG scaleIn[MAXW + 2], scaleOut[MAXW + 2];
+
+struct ScaleJob {
+    const struct Surf *s, *d;
+    LONG sx, sy0, sw, sh, dx0, dy0, dw;
+    ULONG ys, yd;
+    LONG lastSy;                 /* the source row scaleOut holds, -1: none */
+};
+
+static LONG scale_row_src(const struct ScaleJob *j, LONG y)
+{
+    ULONG sy = scale_src(y, j->ys, j->yd);
+    return (sy >= (ULONG)j->sh ? j->sh - 1 : (LONG)sy) + j->sy0;
+}
+
+/* destination row y (from 0) from its source row: read and made only when
+ * the source row changed */
+static void scale_put(struct ScaleJob *j, LONG y, const UWORD *col)
+{
+    LONG sy = scale_row_src(j, y), x, dw = j->dw;
+    UBYTE bpp = j->s->bpp;
+    UBYTE *dp = j->d->pix + (ULONG)(j->dy0 + y) * j->d->bpr + (ULONG)j->dx0 * bpp;
+    /* scaleOut's bytes start at dp's alignment, so copy_row moves longwords
+     * both sides (CopyMem with equal alignments) */
+    UBYTE *out = (UBYTE *)scaleOut + ((ULONG)dp & 3);
+    if (sy != j->lastSy) {
+        const UBYTE *sp = j->s->pix + (ULONG)sy * j->s->bpr + (ULONG)j->sx * bpp;
+        const ULONG *sl = (const ULONG *)((ULONG)sp & ~3UL);
+        const UBYTE *in = (const UBYTE *)scaleIn + ((ULONG)sp & 3);
+        ULONG *il = scaleIn, k;
+        /* the source row in aligned longwords: one bus cycle pair each
+         * from a card (an aligned long never runs past an allocation) */
+        for (k = (((ULONG)sp & 3) + (ULONG)j->sw * bpp + 3) >> 2; k; k--)
+            *il++ = *sl++;
+        if (bpp == 1) {
+            for (x = 0; x < dw; x++) out[x] = in[col[x]];
+        } else if (bpp == 2) {
+            UBYTE *o = out;
+            for (x = 0; x < dw; x++, o += 2) {
+                const UBYTE *q = in + ((ULONG)col[x] << 1);
+                o[0] = q[0]; o[1] = q[1];
+            }
+        } else if (bpp == 4) {
+            UBYTE *o = out;
+            for (x = 0; x < dw; x++, o += 4) {
+                const UBYTE *q = in + ((ULONG)col[x] << 2);
+                o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; o[3] = q[3];
+            }
+        } else {
+            UBYTE *o = out;
+            for (x = 0; x < dw; x++, o += 3) {
+                const UBYTE *q = in + (ULONG)col[x] * 3;
+                o[0] = q[0]; o[1] = q[1]; o[2] = q[2];
+            }
+        }
+        j->lastSy = sy;
+    }
+    copy_row(out, dp, (ULONG)dw * bpp);
+}
+
 /* BitMapScale(bitScaleArgs a0): a rectangle of one bitmap into another at
  * a different size (nearest pixel, as the ROM does it). The ROM works on
  * the planes with the blitter, which for a Prism bitmap are the dummy
@@ -3385,27 +3456,52 @@ LONG h_BitMapScale(struct Regs *r)
         s.p->bd->waitBlit(s.p->bd);
     if (d.p && d.p->inVram && d.p->bd->waitBlit)
         d.p->bd->waitBlit(d.p->bd);
-    for (y = 0; y < dh; y++) {
+    if (s.pix && d.pix && s.bpp == d.bpp && s.fmt == d.fmt) {
+        /* the same chunky format: pixels as they are, a row at a time */
+        struct ScaleJob j;
+        LONG y1 = 0, n = 0, k = 0, pass;
+        j.s = &s; j.d = &d; j.sx = a->bsa_SrcX; j.sy0 = a->bsa_SrcY; j.sw = sw; j.sh = sh;
+        j.dx0 = dx0; j.dy0 = dy0; j.dw = dw; j.ys = ys; j.yd = yd;
+        /* regular repeats: from y1 (where the second source row starts), k
+         * runs of n rows each; rows outside them are written by the CPU.
+         * Not when the two bitmaps are one (the order of reads and writes
+         * stays the pixel loop's). */
+        if (d.p && d.p != s.p && dh >= 4) {
+            LONG first = scale_row_src(&j, 0), y, r;
+            for (y1 = 1; y1 < dh && scale_row_src(&j, y1) == first; y1++)
+                ;
+            for (y = y1, n = 0; y < dh && scale_row_src(&j, y) == scale_row_src(&j, y1); y++)
+                n++;
+            for (y = y1; n >= 2 && y + n <= dh; y += n) {
+                LONG sr = scale_row_src(&j, y);
+                for (r = 1; r < n && scale_row_src(&j, y + r) == sr; r++)
+                    ;
+                if (r != n || (y + n < dh && scale_row_src(&j, y + n) == sr))
+                    break;
+                k++;
+            }
+            if (n < 2 || k < 2)
+                k = 0;
+        }
+        for (pass = 0; pass < 2; pass++) {
+            j.lastSy = -1;
+            for (y = 0; y < dh; y++) {
+                BOOL rep = k && y >= y1 && y < y1 + n * k && (y - y1) % n;
+                if (rep == !pass)
+                    continue;
+                scale_put(&j, y, col);
+            }
+            if (!k || pass || pbm_hw_copy_rows(d.p, (UWORD)dx0, (UWORD)dw, (UWORD)(dy0 + y1),
+                                               (UWORD)n, (UWORD)k) == PR_DONE)
+                break;
+            if (d.p->bd->waitBlit)                   /* a copy may have started */
+                d.p->bd->waitBlit(d.p->bd);
+        }
+    } else for (y = 0; y < dh; y++) {
         ULONG sy = scale_src(y, ys, yd);
         if (sy >= (ULONG)sh) sy = sh - 1;
         sy += a->bsa_SrcY;
-        if (s.pix && d.pix && s.bpp == d.bpp && s.fmt == d.fmt) {
-            /* the same chunky format: pixels as they are */
-            const UBYTE *sp = s.pix + sy * s.bpr + (ULONG)a->bsa_SrcX * s.bpp;
-            UBYTE *dp = d.pix + (ULONG)(dy0 + y) * d.bpr + (ULONG)dx0 * d.bpp;
-            if (s.bpp == 1) {
-                for (x = 0; x < dw; x++) dp[x] = sp[col[x]];
-            } else if (s.bpp == 2) {
-                for (x = 0; x < dw; x++) ((UWORD *)dp)[x] = ((const UWORD *)sp)[col[x]];
-            } else if (s.bpp == 4) {
-                for (x = 0; x < dw; x++) ((ULONG *)dp)[x] = ((const ULONG *)sp)[col[x]];
-            } else {
-                for (x = 0; x < dw; x++, dp += 3) {
-                    const UBYTE *q = sp + (ULONG)col[x] * 3;
-                    dp[0] = q[0]; dp[1] = q[1]; dp[2] = q[2];
-                }
-            }
-        } else if (d.bpp >= 2) {
+        if (d.bpp >= 2) {
             /* into direct colour: through 0x00RRGGBB */
             UBYTE *dp = d.pix + (ULONG)(dy0 + y) * d.bpr + (ULONG)dx0 * d.bpp;
             surf_rgb(&s, a->bsa_SrcX, sy, sw, rgbRow, s.rgbTab ? s.rgbTab : d.rgbTab);

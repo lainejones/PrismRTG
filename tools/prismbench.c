@@ -191,6 +191,28 @@ static void t_area(struct RastPort *rp, LONG i)
 
 static struct BitMap *planarBM, *friendBM;
 
+/* BitMapScale (P96Speed's "BitMapScaling()"): 32x32 of a friend bitmap to
+ * 128x128 in the screen's bitmap, inside the window */
+static struct Window *scaleWin;
+static void t_scale(struct RastPort *rp, LONG i)
+{
+    struct BitScaleArgs a;
+    (void)rp;
+    memset(&a, 0, sizeof a);
+    a.bsa_SrcX = i & 31; a.bsa_SrcWidth = 32; a.bsa_SrcHeight = 32;
+    a.bsa_XSrcFactor = a.bsa_YSrcFactor = 32; a.bsa_XDestFactor = a.bsa_YDestFactor = 128;
+    a.bsa_DestX = scaleWin->LeftEdge + scaleWin->BorderLeft + 10 + (i & 3);
+    a.bsa_DestY = scaleWin->TopEdge + scaleWin->BorderTop + 20;
+    a.bsa_SrcBitMap = friendBM; a.bsa_DestBitMap = scaleWin->RPort->BitMap;
+    BitMapScale(&a);
+}
+
+/* the nearest source pixel, as graphics.library's ScalerDiv rounds */
+static LONG scale_ref(LONG i, LONG sf, LONG df)
+{
+    return (i * sf + (sf < df ? (sf - 1) / 2 : df / 2)) / df;
+}
+
 static void t_blit_planar(struct RastPort *rp, LONG i)
 {
     BltBitMapRastPort(planarBM, 0, 0, rp, 420 + (i & 3) * 4, 120, 64, 32, 0xc0);
@@ -479,6 +501,9 @@ int main(void)
             run("Blit masked planar", t_mask_planar, w->RPort, "Kpix", 2);
             run("Blit masked friend", t_mask_friend, w->RPort, "Kpix", 2);
         }
+        scaleWin = w;
+        if (w->Width >= 150 && w->Height >= 160)
+            run("BitMapScale 32x32 to 128x128", t_scale, w->RPort, "Kpix", 16);
         if (depth == 8 && s->ViewPort.ColorMap && s->ViewPort.ColorMap->Count >= 256) {
             /* exactness: every pen, blitted at odd x offsets, read back
              * (8-bit-deep screens only: a shallower native screen has
@@ -904,6 +929,61 @@ int main(void)
                                 }
                         }
                 printf("  pattern fill check: %ld wrong of %ld\n", (long)bad, (long)total);
+            }
+
+            /* BitMapScale: a friend bitmap of random pens scaled into the
+             * screen up and down, every pixel against the nearest source
+             * pixel, and the one-pixel frame around it untouched */
+            {
+                static const WORD f[][4] = { { 1, 4, 1, 4 }, { 2, 5, 3, 7 }, { 1, 3, 1, 2 }, { 3, 2, 2, 1 }, { 5, 3, 1, 1 } };
+                struct BitMap *sb = AllocBitMap(64, 32, 8, BMF_CLEAR, w->RPort->BitMap);
+                LONG total = 0, k2;
+                bad = 0;
+                if (sb) {
+                    struct RastPort brp;
+                    ULONG sd = 4711;
+                    InitRastPort(&brp);
+                    brp.BitMap = sb;
+                    for (y = 0; y < 32; y++)
+                        for (x = 0; x < 64; x++) {
+                            sd = sd * 1103515245UL + 12345UL;
+                            SetAPen(&brp, 16 + (sd >> 16) % 200);
+                            WritePixel(&brp, x, y);
+                        }
+                    for (k2 = 0; k2 < 5; k2++) {
+                        struct BitScaleArgs a;
+                        LONG ox = w->LeftEdge + w->BorderLeft, oy = w->TopEdge + w->BorderTop;
+                        LONG dx = 300 + k2, dy = 200, sw = 40 - k2 * 3, sh = 24 - k2 * 2;
+                        SetDrMd(w->RPort, JAM1); SetAPen(w->RPort, 3);
+                        RectFill(w->RPort, dx - 2, dy - 2, dx + 200, dy + 175);
+                        WaitBlit();
+                        memset(&a, 0, sizeof a);
+                        a.bsa_SrcX = 3 + k2; a.bsa_SrcY = 2 + k2;
+                        a.bsa_SrcWidth = sw; a.bsa_SrcHeight = sh;
+                        a.bsa_XSrcFactor = f[k2][0]; a.bsa_XDestFactor = f[k2][1];
+                        a.bsa_YSrcFactor = f[k2][2]; a.bsa_YDestFactor = f[k2][3];
+                        a.bsa_DestX = ox + dx; a.bsa_DestY = oy + dy;
+                        a.bsa_SrcBitMap = sb; a.bsa_DestBitMap = w->RPort->BitMap;
+                        BitMapScale(&a);
+                        WaitBlit();
+                        for (y = -1; y <= (LONG)a.bsa_DestHeight; y++)
+                            for (x = -1; x <= (LONG)a.bsa_DestWidth; x++, total++) {
+                                LONG want = 3, got;
+                                if (x >= 0 && y >= 0 && x < (LONG)a.bsa_DestWidth && y < (LONG)a.bsa_DestHeight) {
+                                    LONG sx = scale_ref(x, f[k2][0], f[k2][1]), sy = scale_ref(y, f[k2][2], f[k2][3]);
+                                    if (sx >= sw) sx = sw - 1;
+                                    if (sy >= sh) sy = sh - 1;
+                                    want = ReadPixel(&brp, 3 + k2 + sx, 2 + k2 + sy);
+                                }
+                                got = ReadPixel(w->RPort, dx + x, dy + y);
+                                if (got != want && bad++ < 3)
+                                    printf("  scale WRONG at %ld,%ld (case %ld): %ld, not %ld\n",
+                                           (long)x, (long)y, (long)k2, (long)got, (long)want);
+                            }
+                    }
+                    FreeBitMap(sb);
+                }
+                printf("  scale check: %ld wrong of %ld\n", (long)bad, (long)total);
             }
             FreeBitMap(lb);
         }
