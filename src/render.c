@@ -4417,6 +4417,18 @@ static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     struct ArrCtx *c = ctx;
     struct Surf s;
     WORD y, w = bx1 - bx0 + 1;
+    if (p->bpp == 1 && p->pix) {
+        /* pens as they are: a row at a time straight into the bitmap, no
+         * call per row (WritePixelArray8 and WriteChunkyPixels of 100x100,
+         * P96Speed's case) */
+        UBYTE *d = p->pix + (ULONG)by0 * p->bpr + bx0;
+        const UBYTE *a = c->buf + (LONG)(by0 - oy - c->y0) * c->bpr + (bx0 - ox - c->x0);
+        ULONG dbpr = p->bpr, abpr = c->bpr;
+        for (y = by0; y <= by1; y++, d += dbpr, a += abpr)
+            copy_row(a, d, (ULONG)w);
+        c->count += (LONG)w * (by1 - by0 + 1);
+        return;
+    }
     surf_from(p->bm, p, &s);
     for (y = by0; y <= by1; y++) {
         surf_write(&s, bx0, y, w, c->buf + (LONG)(y - oy - c->y0) * c->bpr + (bx0 - ox - c->x0),
