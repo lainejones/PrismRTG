@@ -150,6 +150,7 @@ Flags:
 |---|---|---|
 | `PBF_HW_CURSOR` | driver | the three cursor hooks work; without it PrismD draws a software pointer |
 | `PBF_BLIT_32` | driver | fills and text take 4-byte pixels (32-bit modes accelerated) |
+| `PBF_LINE_SHORT` | driver | `drawLine` costs less than a short CPU line (a line engine behind a few register writes): PrismD hands it every unclipped solid line longer than 6 pixels instead of 40 |
 | `PBF_SHADOW` | driver | VRAM is not CPU-addressable in the normal way: PrismD keeps a fast-RAM copy of every bitmap and uploads changed spans through `ops->write` (section 8) |
 | `PBF_BANKED` | driver | the CPU window is banked; byte-range transfers only |
 | `PBF_REINIT` | driver | the driver's memory pool must be rebuilt for a new mode: PrismD releases VRAM before `setMode` |
@@ -215,7 +216,19 @@ PrismD draws on the CPU unless the driver offers better. Two layers:
 (planar source to chunky destination), `pitch`, and the memory hooks of
 section 8. Each gets `PrismSurface`s: `offset`, `pitch`, `width`,
 `height`, `format`, `bpp`, `allocation` and `flags` (`PSF_VRAM`), with
-rectangles already clipped and a non-zero size. Results:
+rectangles already clipped and a non-zero size.
+
+`ellipse` (optional, from 1.6; a later member, so it is called only
+through `BOARD_CAN`) draws DrawEllipse's outline, which DrawCircle also
+uses, solid in one colour: centre, radii and a clip rectangle inside the
+surface. Only the dots in that rectangle are drawn, while the centre and
+the rest of the ellipse may lie outside it. The dots must be exactly
+those of `ellipse_walk` in `src/ellipse.h`, which is graphics.library's
+own midpoint ellipse, so the board's result matches the CPU's and the
+ROM's. Complement and partial write masks never reach the driver; PrismD
+draws those dots itself.
+
+Results:
 
 | Result | Meaning | What PrismD does |
 |---|---|---|

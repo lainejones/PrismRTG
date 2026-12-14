@@ -36,6 +36,7 @@
 #include <proto/graphics.h>
 #include <string.h>
 #include "prismint.h"
+#include "copyrow.h"
 
 /* WaitBlit() only waits for the blit that is running. AreaEnd and Flood
  * can leave their fill queued behind other blits, and then a WaitBlit()
@@ -463,7 +464,7 @@ static void surf_write(struct Surf *s, WORD x, WORD y, WORD n, const UBYTE *in, 
     if (s->bpp == 1) {
         UBYTE *row = s->pix + (ULONG)y * s->bpr + x;
         if (mask == 0xff) {
-            CopyMem((APTR)in, row, n);
+            copy_row(in, row, n);
         } else {
             for (i = 0; i < n; i++)
                 row[i] = (row[i] & ~mask) | (in[i] & mask);
@@ -1446,18 +1447,21 @@ static void do_rectfill(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
      * anchored at the RastPort's origin, 16 pixels wide. */
     if (!f.solid && !tmask && rp->AreaPtSz >= 0 && rp->AreaPtSz <= 8 && x1 >= x0 && y1 >= y0) {
         WORD rows = 1 << rp->AreaPtSz, w = x1 - x0 + 1, h = y1 - y0 + 1;
-        WORD words = ((x0 & 15) + w + 15) >> 4, band = rows, j, k, y;
+        WORD words = (w + 15) >> 4, band = rows, j, k, y;
+        UWORD sh = x0 & 15;
         UWORD *t;
         while (band < 32 && band < h)
             band <<= 1;
         if ((t = AllocVec((ULONG)words * 2 * band, MEMF_ANY))) {
             for (j = 0; j < band; j++) {
                 UWORD pat = rp->AreaPtrn[(y0 + j) & (rows - 1)];
+                if (sh)                 /* rotated: the template starts at bit 0 */
+                    pat = (UWORD)((pat << sh) | (pat >> (16 - sh)));
                 for (k = 0; k < words; k++)
                     t[(LONG)j * words + k] = pat;
             }
             for (y = y0; y <= y1; y += band)
-                blt_template(rp, (const UBYTE *)t, x0 & 15, words * 2, x0, y, w,
+                blt_template(rp, (const UBYTE *)t, 0, words * 2, x0, y, w,
                              (y1 - y + 1 < band) ? y1 - y + 1 : band);
             FreeVec(t);
             return;
@@ -2200,6 +2204,11 @@ static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
 }
 
 /* Plot the part of the line that falls in this piece. */
+/* On a PBF_LINE_SHORT board a line whose deltas are both at most this
+ * stays on the CPU: a Zorro2RTG LINE job (about 9 register writes) costs
+ * what 5-6 CPU pixels do on a Zorro II bus. */
+#define LINE_SHORT_MIN 6
+
 /* A board with a direct drawLine hook (the ZZ9000): a solid line that
  * needs no clipping goes straight to it, as 1.0 did - through the surface
  * layer the A4000 drew a fifth fewer lines. Out of line_solid on purpose:
@@ -2212,7 +2221,11 @@ static __attribute__((noinline)) BOOL line_direct(struct PBitMap *p, struct Line
     WORD x = l->x0 + ox, y = l->y0 + oy, x1 = l->x1 + ox, y1 = l->y1 + oy;
     WORD dx = x1 > x ? x1 - x : x - x1, dy = y1 > y ? y1 - y : y - y1;
     UBYTE b = p->bpp;
-    if (b == 3 || (dx <= 40 && dy <= 40) || (b == 4 && !(p->bd->flags & PBF_BLIT_32)) || !HW_OK(p))
+    /* 40 is the limit chosen for the ZZ9000; a board that sets
+     * PBF_LINE_SHORT (a line engine behind a few register writes) gets
+     * every line longer than LINE_SHORT_MIN */
+    WORD min = (p->bd->flags & PBF_LINE_SHORT) ? LINE_SHORT_MIN : 40;
+    if (b == 3 || (dx <= min && dy <= min) || (b == 4 && !(p->bd->flags & PBF_BLIT_32)) || !HW_OK(p))
         return FALSE;
     if ((x < x1 ? x : x1) < bx0 || (x < x1 ? x1 : x) > bx1 ||
         (y < y1 ? y : y1) < by0 || (y < y1 ? y1 : y) > by1)
@@ -2315,6 +2328,154 @@ LONG h_PolyDraw(struct Regs *r)
         return 0;
     for (i = 0; i < n; i++)
         do_draw(rp, a[i * 2], a[i * 2 + 1]);
+    return 1;
+}
+
+/* ---- ellipses -------------------------------------------------------
+ *
+ * DrawEllipse (and DrawCircle, a macro for it): left to the ROM, an
+ * ellipse on one of our bitmaps cost about 16 us a dot on a 68030 A2000
+ * (P96Speed), none of it through a function PrismD patched. Here the
+ * dots are the ROM's own (ellipse.h), drawn like the dots of a solid
+ * line in the RastPort's draw mode and write mask, clipped per dot to
+ * each piece. A board with an ellipse operation gets the solid ones; the
+ * rest are written straight into the bitmap. The pen position stays. */
+#include "ellipse.h"
+
+struct EllCtx {
+    struct RastPort *rp;
+    WORD cx, cy, a, b;
+};
+
+/* one piece's dot writer: bitmap coordinates, the piece's bounds */
+struct EllDots {
+    struct PBitMap *p;
+    LONG cx, cy;                 /* the centre in the bitmap */
+    WORD bx0, by0, bx1, by1;
+    UBYTE op, pen, mask;
+    ULONG c;                     /* the solid pixel, 8/16/32-bit */
+    UBYTE px[4];                 /* ...and as bytes, 24-bit */
+};
+
+#define ELL_AT(d, dx, dy, X, Y) \
+    LONG X = (d)->cx + (dx), Y = (d)->cy + (dy); \
+    if (X < (d)->bx0 || X > (d)->bx1 || Y < (d)->by0 || Y > (d)->by1) return
+
+static inline __attribute__((always_inline)) void ell_dot8(void *ctx, WORD dx, WORD dy)
+{
+    struct EllDots *d = ctx;
+    ELL_AT(d, dx, dy, X, Y);
+    d->p->pix[Y * d->p->bpr + X] = (UBYTE)d->c;
+}
+
+static inline __attribute__((always_inline)) void ell_dot16(void *ctx, WORD dx, WORD dy)
+{
+    struct EllDots *d = ctx;
+    ELL_AT(d, dx, dy, X, Y);
+    *(UWORD *)(d->p->pix + Y * d->p->bpr + X * 2) = (UWORD)d->c;
+}
+
+static inline __attribute__((always_inline)) void ell_dot32(void *ctx, WORD dx, WORD dy)
+{
+    struct EllDots *d = ctx;
+    ELL_AT(d, dx, dy, X, Y);
+    *(ULONG *)(d->p->pix + Y * d->p->bpr + X * 4) = d->c;
+}
+
+static inline __attribute__((always_inline)) void ell_dot24(void *ctx, WORD dx, WORD dy)
+{
+    struct EllDots *d = ctx;
+    UBYTE *q;
+    ELL_AT(d, dx, dy, X, Y);
+    q = d->p->pix + Y * d->p->bpr + X * 3;
+    q[0] = d->px[0]; q[1] = d->px[1]; q[2] = d->px[2];
+}
+
+/* complement, or a pen through a partial write mask */
+static void ell_dot_rule(void *ctx, WORD dx, WORD dy)
+{
+    struct EllDots *d = ctx;
+    ELL_AT(d, dx, dy, X, Y);
+    put_px(d->p, d->p->pix + Y * d->p->bpr, (WORD)X, d->op, d->pen, d->mask);
+}
+#undef ELL_AT
+
+/* The board's ellipse operation, out of line (see line_hw). FALSE: not
+ * done, draw it on the CPU. */
+static __attribute__((noinline)) BOOL ell_hw(struct EllDots *d, WORD a, WORD b)
+{
+    struct PBitMap *p = d->p;
+    if (p->bpp == 3 || (p->bpp == 4 && !(p->bd->flags & PBF_BLIT_32)))
+        return FALSE;
+    return pbm_hw_ellipse(p, (WORD)d->cx, (WORD)d->cy, a, b, d->bx0, d->by0, d->bx1, d->by1,
+                          d->c) == PR_DONE;
+}
+
+static void ell_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
+                   WORD ox, WORD oy, void *ctx)
+{
+    struct EllCtx *e = ctx;
+    struct RastPort *rp = e->rp;
+    struct EllDots d;
+
+    d.p = p;
+    d.cx = (LONG)e->cx + ox;
+    d.cy = (LONG)e->cy + oy;
+    d.bx0 = bx0; d.by0 = by0; d.bx1 = bx1; d.by1 = by1;
+    d.mask = rp->Mask;
+    d.pen = 0;
+    /* every dot is a set bit of a solid line */
+    d.op = rule(rp->DrawMode, TRUE, rp->FgPen, rp->BgPen, &d.pen);
+    if (!d.op || !d.mask)
+        return;
+    if (d.op == 2 || (p->bpp == 1 && d.mask != 0xff)) {
+        ellipse_walk(e->a, e->b, ell_dot_rule, &d);
+        return;
+    }
+    if (p->bpp == 1) {
+        d.c = d.pen;
+    } else if (p->bpp == 2) {
+        d.c = pixval(p, d.pen);
+    } else {
+        pf_put(p->fmt, pen_rgb(p->rgbTab, d.pen), d.px);
+        d.c = ((ULONG)d.px[0] << 24) | ((ULONG)d.px[1] << 16) | ((ULONG)d.px[2] << 8) | d.px[3];
+        if (p->bpp == 3)
+            d.c >>= 8;
+    }
+    if (p->inVram && BOARD_CAN(p->bd, ellipse) && ell_hw(&d, e->a, e->b))
+        return;
+    switch (p->bpp) {
+    case 1:  ellipse_walk(e->a, e->b, ell_dot8, &d); break;
+    case 2:  ellipse_walk(e->a, e->b, ell_dot16, &d); break;
+    case 3:  ellipse_walk(e->a, e->b, ell_dot24, &d); break;
+    default: ellipse_walk(e->a, e->b, ell_dot32, &d); break;
+    }
+}
+
+/* DrawEllipse(rp a1, xCenter d0, yCenter d1, a d2, b d3) */
+LONG h_DrawEllipse(struct Regs *r)
+{
+    TRACE("DrawEllipse");
+    FOREIGN(h_DrawEllipse, 1);
+    struct EllCtx e;
+    LONG x0, y0, x1, y1;
+
+    e.rp = (struct RastPort *)r->a[1];
+    e.cx = RW(0); e.cy = RW(1); e.a = RW(2); e.b = RW(3);
+    if (!rp_is_prism(e.rp) || e.a < 0 || e.b < 0)
+        return 0;                        /* negative radii: whatever the ROM does */
+    x0 = (LONG)e.cx - e.a; x1 = (LONG)e.cx + e.a;
+    y0 = (LONG)e.cy - e.b; y1 = (LONG)e.cy + e.b;
+    if (x1 < -32768 || y1 < -32768 || x0 > 32767 || y0 > 32767)
+        return 1;
+    if (x0 < -32768) x0 = -32768;
+    if (y0 < -32768) y0 = -32768;
+    if (x1 > 32767) x1 = 32767;
+    if (y1 > 32767) y1 = 32767;
+    /* a small one in Forbid() like a line; a big one, up to a few thousand
+     * dots over Zorro, under the locks */
+    clip_rp_q(e.rp, (WORD)x0, (WORD)y0, (WORD)x1, (WORD)y1, ell_cb, &e,
+              (LONG)e.a + e.b <= 128);
     return 1;
 }
 

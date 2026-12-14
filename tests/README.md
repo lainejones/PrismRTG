@@ -25,7 +25,7 @@ one of these files, the test needs a matching stub.
 
 | Fixture | Checks |
 |---|---|
-| `boardops.c` | `board_fill/copy/line` contracts: bounds and format rejection, retry vs. failure, `PBF_ACCEL_BROKEN` after a fault |
+| `boardops.c` | `board_fill/copy/line/ellipse` contracts: bounds and format rejection, retry vs. failure, `PBF_ACCEL_BROKEN` after a fault |
 | `cirrus_limits.c` | Picasso II/GD542x/5434 blitter surface limits and the blit-timeout path (`drv_picasso2.c`) |
 | `z3660_modes.c` | Z3660 modes: every PrismPrefs size at 8/15/16/32-bit maps to a firmware mode, the 320-wide ones doubled, refresh-specific ids, refusals (`drv_z3660.c`) |
 | `z3660_switch.c` | Z3660 monitor switch: `monitor_switch` line and level bits to CIA-B port A and DDRA, other port bits kept (`drv_z3660.c`) |

@@ -836,6 +836,19 @@ enum PrismResult pbm_hw_line(struct PBitMap *p,WORD x,WORD y,WORD dx,WORD dy,ULO
         (ULONG)(dx<0 ? x+dx : x)*p->bpp,dy<0 ? y+dy : y,
         (ULONG)(dx<0 ? 1-dx : dx+1)*p->bpp,dy<0 ? 1-dy : dy+1);
 }
+/* DrawEllipse: the part in x0..x1, y0..y1 (the piece of the bitmap being drawn) */
+enum PrismResult pbm_hw_ellipse(struct PBitMap *p,WORD cx,WORD cy,WORD a,WORD b,
+    WORD x0,WORD y0,WORD x1,WORD y1,ULONG c)
+{
+    struct PrismBoard *B = p->bd;
+    struct PrismSurface s;
+    if ((B->flags & PBF_PRESENT) || !p->inVram || a < 0 || b < 0 || x0 < 0 || y0 < 0 ||
+        x1 < x0 || y1 < y0 || !BOARD_CAN(B, ellipse) || !pbm_upload_rows(p,y0,y1-y0+1))
+        return PR_DECLINED;
+    pbm_surface(p,&s);
+    return pbm_result(p,board_ellipse(B,&s,cx,cy,(UWORD)a,(UWORD)b,(UWORD)x0,(UWORD)y0,(UWORD)x1,(UWORD)y1,c),
+        (ULONG)x0*p->bpp,y0,(ULONG)(x1-x0+1)*p->bpp,y1-y0+1);
+}
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *src,struct PBitMap *p,
     UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt,UBYTE mask)
 {

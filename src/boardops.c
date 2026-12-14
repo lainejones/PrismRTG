@@ -104,6 +104,16 @@ enum PrismResult board_planar_mask(struct PrismBoard *b,const struct PrismPlanar
     if ((ULONG)sx+w>row*8 || (ULONG)sy+h>s->bitmap->Rows) return PR_DECLINED;
     return finish(b,b->ops->planarMask(b,s,d,sx,sy,dx,dy,w,h,mask,mplane,mbpr));
 }
+enum PrismResult board_ellipse(struct PrismBoard *b,const struct PrismSurface *d,
+    WORD cx,WORD cy,UWORD a,UWORD bb,UWORD x0,UWORD y0,UWORD x1,UWORD y1,ULONG c)
+{
+    if (x1<x0 || y1<y0 || !board_rect(d,x0,y0,x1-x0+1,y1-y0+1) || !ready(b,d))
+        return PR_DECLINED;
+    /* a driver built before the operation existed has a shorter table */
+    if (!b->ops || offsetof(struct PrismOps, ellipse) >= b->opsSize || !b->ops->ellipse)
+        return PR_DECLINED;
+    return finish(b,b->ops->ellipse(b,d,cx,cy,a,bb,x0,y0,x1,y1,c));
+}
 
 /* ---- defaults for the optional board callbacks --------------------------
  * A driver with only setMode and setDisplayStart gets these. */
