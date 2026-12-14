@@ -62,6 +62,15 @@ struct PrismOps {
     enum PrismResult (*planarMask)(struct PrismBoard *, const struct PrismPlanar *,
         const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD,
         UBYTE, const UBYTE *, ULONG);   /* plane mask, mask plane, its row size */
+    /* Added in 1.6: DrawEllipse's outline (DrawCircle is a macro for it),
+     * solid, in colour (the pixel as the 68k stores it, as for line).
+     * Centre (cx, cy) and radii a, b >= 0; the dots are graphics.library's,
+     * exactly those ellipse_walk (ellipse.h) gives, each once. Only the
+     * dots inside x0..x1, y0..y1 are drawn: that rectangle lies inside the
+     * surface, the centre and the rest of the ellipse need not. A driver
+     * whose board can't draw it, or only part, declines (no writes). */
+    enum PrismResult (*ellipse)(struct PrismBoard *, const struct PrismSurface *,
+        WORD, WORD, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG);
 #ifdef PRISM_ABI_PROBE
     BOOL (*future)(struct PrismBoard *);     /* test only: an operation added later */
 #endif
@@ -88,4 +97,6 @@ enum PrismResult board_planar(struct PrismBoard *, const struct PrismPlanar *,
 enum PrismResult board_planar_mask(struct PrismBoard *, const struct PrismPlanar *,
     const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE,
     const UBYTE *, ULONG);
+enum PrismResult board_ellipse(struct PrismBoard *, const struct PrismSurface *,
+    WORD, WORD, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG);
 #endif

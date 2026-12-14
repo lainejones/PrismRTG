@@ -2610,7 +2610,7 @@ TRAMP(GetBitMapAttr) TRAMP(WriteChunkyPixels) TRAMP(WritePixelArray8)
 TRAMP(ReadPixelArray8) TRAMP(WritePixelLine8) TRAMP(ReadPixelLine8)
 TRAMP(SetRGB32CM) TRAMP(ObtainPen) TRAMP(ObtainBestPenA)
 TRAMP(MoveSprite) TRAMP(ChangeSprite) TRAMP(ChangeExtSpriteA) TRAMP(ChangeVPBitMap)
-TRAMP(CoerceMode) TRAMP(BitMapScale) TRAMP(DrawGList) TRAMP(RemIBob)
+TRAMP(CoerceMode) TRAMP(BitMapScale) TRAMP(DrawGList) TRAMP(RemIBob) TRAMP(DrawEllipse)
 #define GFX_T(n, lvo) { (struct Library **)&GfxBase, -(lvo), (APTR)stub_##n, &o_##n }
 
 LONG call_regs(APTR fn, struct Regs *r);
@@ -3041,6 +3041,7 @@ static struct Patch patches[] = {
     GFX_T(Text,                  0x03c),
     GFX_T(Draw,                  0x0f6),
     GFX_T(PolyDraw,              0x150),
+    GFX_T(DrawEllipse,           0x0b4),
     GFX_T(AreaEnd,               0x108),
     GFX_T(WritePixel,            0x144),
     GFX_T(ReadPixel,             0x13e),

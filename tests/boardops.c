@@ -18,9 +18,16 @@ static enum PrismResult mock_copy(struct PrismBoard *b,const struct PrismSurface
     (void)b;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;
     assert(s->pitch==128 && d->pitch==256);calls++;return result;
 }
+static enum PrismResult mock_ellipse(struct PrismBoard *b,const struct PrismSurface *s,
+    WORD cx,WORD cy,UWORD a,UWORD bb,UWORD x0,UWORD y0,UWORD x1,UWORD y1,ULONG colour)
+{
+    (void)b;(void)s;(void)colour;
+    assert(cx==-5 && cy==20 && a==20 && bb==10 && x0==0 && y0==10 && x1==15 && y1==15);
+    calls++;return result;
+}
 int main(void)
 {
-    struct PrismOps ops={.fill=mock_fill,.copy=mock_copy};
+    struct PrismOps ops={.fill=mock_fill,.copy=mock_copy,.ellipse=mock_ellipse};
     struct PrismBoard b;
     struct PrismSurface s={NULL,0,2048,128,64,16,PF_RGB565BE,2,PSF_VRAM},d=s;
     memset(&b,0,sizeof(b));b.ops=&ops;
@@ -39,6 +46,14 @@ int main(void)
     d=s;d.allocation=1;
     assert(board_line(&b,&d,0,0,1,1,0)==PR_DECLINED);
     assert(board_line(&b,NULL,0,0,1,1,0)==PR_DECLINED);
+    /* ellipse: a driver whose table predates it is never called; the clip
+     * rectangle must lie in the surface, the centre need not */
+    assert(board_ellipse(&b,&s,-5,20,20,10,0,10,15,15,0)==PR_DECLINED && calls==3);
+    b.opsSize=sizeof(ops);
+    assert(board_ellipse(&b,&s,-5,20,20,10,0,10,15,15,0)==PR_DONE && calls==4);
+    assert(board_ellipse(&b,&s,-5,20,20,10,0,10,15,16,0)==PR_DECLINED && calls==4);
+    assert(board_ellipse(&b,&s,-5,20,20,10,15,10,0,15,0)==PR_DECLINED && calls==4);
+    b.opsSize=0;calls=3;
     result=PR_RETRY;
     assert(board_fill(&b,&s,0,0,32,16,0)==PR_RETRY && calls==4);
     assert(b.faults==1 && !(b.flags & PBF_ACCEL_BROKEN));
