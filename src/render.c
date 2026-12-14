@@ -1446,18 +1446,21 @@ static void do_rectfill(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
      * anchored at the RastPort's origin, 16 pixels wide. */
     if (!f.solid && !tmask && rp->AreaPtSz >= 0 && rp->AreaPtSz <= 8 && x1 >= x0 && y1 >= y0) {
         WORD rows = 1 << rp->AreaPtSz, w = x1 - x0 + 1, h = y1 - y0 + 1;
-        WORD words = ((x0 & 15) + w + 15) >> 4, band = rows, j, k, y;
+        WORD words = (w + 15) >> 4, band = rows, j, k, y;
+        UWORD sh = x0 & 15;
         UWORD *t;
         while (band < 32 && band < h)
             band <<= 1;
         if ((t = AllocVec((ULONG)words * 2 * band, MEMF_ANY))) {
             for (j = 0; j < band; j++) {
                 UWORD pat = rp->AreaPtrn[(y0 + j) & (rows - 1)];
+                if (sh)                 /* rotated: the template starts at bit 0 */
+                    pat = (UWORD)((pat << sh) | (pat >> (16 - sh)));
                 for (k = 0; k < words; k++)
                     t[(LONG)j * words + k] = pat;
             }
             for (y = y0; y <= y1; y += band)
-                blt_template(rp, (const UBYTE *)t, x0 & 15, words * 2, x0, y, w,
+                blt_template(rp, (const UBYTE *)t, 0, words * 2, x0, y, w,
                              (y1 - y + 1 < band) ? y1 - y + 1 : band);
             FreeVec(t);
             return;
