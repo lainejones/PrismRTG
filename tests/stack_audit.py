@@ -11,7 +11,11 @@ Frames come from gcc's .su files and calls from its assembly (.s):
    callbacks (CALLBACK: every *_cb whose address is taken); anywhere else it
    reaches a board hook (HOOK: every driver function whose address a driver
    object takes - the callbacks and PrismOps it installs). A board hook's own
-   calls into a P96 .card are external code and not followed.
+   calls into a P96 .card are external code and not followed;
+ - a jsr through a register that the same function loaded with "lea _f,aN" is
+   a plain call of f (gcc keeps the address of a function it calls in a loop
+   in a register). A callback called that way from a function that does not
+   call clip_rp itself is charged as a direct call, not through clip_rp.
 Extra edges can be listed in tests/stack_indirect.txt. Entry points are the
 h_*, P_*, C_*, f_* functions (the patches); STUB_FRAME adds what stubs.S
 pushes before calling them."""
@@ -34,6 +38,8 @@ for su in glob.glob(os.path.join(out, '*.su')):
 
 calls = collections.defaultdict(set)
 taken = collections.defaultdict(set)       # object -> functions whose address it takes
+regcalled = collections.defaultdict(set)   # function -> functions it calls through a loaded register
+handed = collections.defaultdict(set)      # function -> callbacks whose address it takes some other way
 for s in glob.glob(os.path.join(out, '*.s')):
     obj = os.path.basename(s)[:-2]
     cur = None
@@ -48,13 +54,19 @@ for s in glob.glob(os.path.join(out, '*.s')):
         if m:
             if clean(m.group(1)) in frame:
                 cur = clean(m.group(1))
+                regsym = {}
             continue
         if not cur:
             continue
         ins = line.strip()
         op = ins.split()[0] if ins.split() else ''
         if op in ('jsr', 'jbsr') and re.match(r'^\w+\s+\(?a[0-5]\)?|^\w+\s+a[0-5]@', ins):
-            calls[cur].add('CALLBACK' if cur in CALLBACK_INVOKERS else 'HOOK')
+            reg = re.search(r'a[0-5]', ins.split(None, 1)[1]).group(0)
+            if reg in regsym and cur not in CALLBACK_INVOKERS:
+                calls[cur].add(regsym[reg])            # lea _f,aN ... jsr (aN)
+                regcalled[cur].add(regsym[reg])
+            else:
+                calls[cur].add('CALLBACK' if cur in CALLBACK_INVOKERS else 'HOOK')
             continue
         if op in ('jsr', 'jbsr', 'bsr', 'jra', 'jbra', 'jmp', 'bra', 'jbsr.l') or op.startswith(('jbsr', 'bsr', 'jra')):
             for sym in re.findall(r'(?<![\w.])(_[A-Za-z_][\w.]*)', ins):
@@ -65,12 +77,27 @@ for s in glob.glob(os.path.join(out, '*.s')):
         # an address taken (pea, lea, move #_f): a callback or a hook installed.
         # A render callback runs below the function that hands it to clip_rp:
         # charge it there, through clip_rp's own frames (VIA node).
+        lea = re.match(r'^lea\s+(_[A-Za-z_][\w.]*),\s*(a[0-5])$', ins)
+        dst = re.search(r',\s*(a[0-5])$', ins)
+        if lea and clean(lea.group(1)) in frame:
+            regsym[lea.group(2)] = clean(lea.group(1))
+        elif dst:
+            regsym.pop(dst.group(1), None)
         for sym in re.findall(r'#?(?<![\w.])(_[A-Za-z_][\w.]*)', ins):
             c = clean(sym)
             if c in frame:
                 taken[obj].add(c)
                 if c.endswith('_cb'):
                     calls[cur].add('VIA:' + c)
+                    if not lea:
+                        handed[cur].add(c)
+
+# a callback only ever called through its register, in a function that does
+# not call clip_rp: the direct call above is the whole of it
+for f in regcalled:
+    if not (calls[f] & CALLBACK_INVOKERS):
+        for c in regcalled[f] - handed[f]:
+            calls[f].discard('VIA:' + c)
 
 callbacks = {f for o in taken for f in taken[o] if f.endswith('_cb')}
 hooks = {f for o in taken if o.startswith('drv_') or o in ('rtg_ops',) for f in taken[o]}
