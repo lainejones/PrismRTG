@@ -48,6 +48,20 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 8
+  Text: bold, italic and underlined text is drawn the way the ROM draws
+  it. Bold text was one pixel a character too wide, so Directory Opus 5
+  drew bold names in a lister over the window border. Italic text came
+  out upright, and the underline now leaves room for descenders.
+  Thanks to codewiz for the report.
+  Circles and ellipses are drawn by PrismRTG itself instead of a dot at
+  a time, and patterned fills and pixel rows written to the card are
+  faster. Thanks to fboldog.
+  UAE (the RTG card of WinUAE and Amiberry): 15-bit and 24-bit screens,
+  screens that are dragged down, and the video overlay. Thanks to
+  solskogen.
+  MiSTer Minimig: fixes to the new blitter code. Thanks to solskogen.
+
 New in 1.5 beta 7
   Two Picasso II or two GBAPII++ cards: each card gets its own video
   memory. Both cards used the second card's memory before.
