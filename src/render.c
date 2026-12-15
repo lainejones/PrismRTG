@@ -2880,6 +2880,60 @@ static __attribute__((noinline)) ULONG glyph_entry(struct TextFont *tf, UBYTE c,
     return e;
 }
 
+/* how far italic text reaches left of the pen position */
+#define ITALIC_LEFT(tf) (((tf)->tf_YSize - (tf)->tf_Baseline + 1) / 2)
+
+/* ---- soft styles, as graphics.library draws them (tools/texttest.c) ------
+ * Bold ORs each glyph with itself BoldSmear pixels to the right and leaves
+ * the characters where they were: only the string as a whole is that much
+ * wider. Italic moves each row sideways by half its distance from the
+ * baseline, rounded down - right above it, left below. Underline is the row
+ * under the baseline, with a pixel left out on either side of what the
+ * glyphs have in that row, so descenders stay readable. */
+
+/* one template row of n bytes moved s pixels to the right (left if s < 0) */
+static void row_shift(UBYTE *row, WORD n, WORD s)
+{
+    WORD i;
+    if (s > 0) {
+        WORD by = s >> 3, bi = s & 7;
+        for (i = n - 1; i >= 0; i--) {
+            UWORD v = i - by >= 0 ? row[i - by] >> bi : 0;
+            if (bi && i - by - 1 >= 0)
+                v |= row[i - by - 1] << (8 - bi);
+            row[i] = (UBYTE)v;
+        }
+    } else if (s < 0) {
+        WORD by = (-s) >> 3, bi = (-s) & 7;
+        for (i = 0; i < n; i++) {
+            UWORD v = i + by < n ? row[i + by] << bi : 0;
+            if (bi && i + by + 1 < n)
+                v |= row[i + by + 1] >> (8 - bi);
+            row[i] = (UBYTE)v;
+        }
+    }
+}
+
+/* the underline over pixels [a, b) of a row of n bytes */
+static void row_underline(UBYTE *row, WORD n, WORD a, WORD b)
+{
+    UBYTE prev = 0;
+    WORD i;
+    for (i = 0; i < n; i++) {
+        UBYTE g = row[i], next = i + 1 < n ? row[i + 1] : 0, line = 0xff;
+        UBYTE near = (g >> 1) | (g << 1) | ((prev & 1) ? 0x80 : 0) | ((next & 0x80) ? 1 : 0);
+        WORD lo = i * 8, hi = lo + 8;
+        if (b <= lo || a >= hi)
+            line = 0;
+        else {
+            if (a > lo) line &= 0xff >> (a - lo);
+            if (b < hi) line &= 0xff << (hi - b);
+        }
+        row[i] = g | (line & ~near);
+        prev = g;
+    }
+}
+
 /* Fixed 8-pixel fonts (topaz 8: Workbench, Shells, most windows) with no
  * style or extra spacing: every glyph is one byte per row at a byte offset
  * in the font data, so the template is a byte per character per row - no
@@ -2891,7 +2945,7 @@ LONG h_Text(struct Regs *r)
     FOREIGN(h_Text, 1);
     struct RastPort *rp = (struct RastPort *)r->a[1];
     const UBYTE *str = (const UBYTE *)r->a[0];
-    WORD count = (WORD)r->d[0], i, smear, x0, x1, width, cx, top;
+    WORD count = (WORD)r->d[0], i, smear, x0, x1, width, cx, top, itl = 0, itr = 0;
     struct TextFont *tf;
     const ULONG *loc;
     const WORD *space, *kern;
@@ -3021,10 +3075,18 @@ LONG h_Text(struct Regs *r)
         WORD k = kern ? kern[idx] : 0, gx = cx + k, gw = (loc[idx] & 0xffff) + smear;
         if (gx < x0) x0 = gx;
         if (gx + gw > x1) x1 = gx + gw;
-        cx += k + (space ? space[idx] : tf->tf_XSize) + rp->TxSpacing + smear;
+        cx += k + (space ? space[idx] : tf->tf_XSize) + rp->TxSpacing;
     }
     width = cx;
-    if (width > x1) x1 = width;
+    /* the smear widens the string once, at its end */
+    if (width + smear > x1) x1 = width + smear;
+    if (style & FSF_ITALIC) {
+        /* as far as the top row leans right and the bottom row left */
+        itr = tf->tf_Baseline / 2;
+        itl = ITALIC_LEFT(tf);
+        x0 -= itl;
+        x1 += itr;
+    }
     if (x1 <= x0) {
         rp->cp_x += width;
         text_buf_put(pool);
@@ -3069,14 +3131,17 @@ LONG h_Text(struct Regs *r)
                     or_bits(trow, gx + s, grow, bitoff, bitw);
             }
         }
-        cx += k + (space ? space[idx] : tf->tf_XSize) + rp->TxSpacing + smear;
+        cx += k + (space ? space[idx] : tf->tf_XSize) + rp->TxSpacing;
     }
-    if ((style & FSF_UNDERLINED) && tf->tf_Baseline + 1 < tf->tf_YSize) {
-        UBYTE *trow = tmpl + (tf->tf_Baseline + 1) * tbpr;
-        WORD tx;
-        for (tx = -x0; tx < width - x0; tx++)
-            trow[tx >> 3] |= 0x80 >> (tx & 7);
+    if (style & FSF_ITALIC) {
+        WORD gy;
+        for (gy = 0; gy < tf->tf_YSize; gy++) {
+            WORD d = tf->tf_Baseline - gy;
+            row_shift(tmpl + gy * tbpr, tbpr, d >= 0 ? d / 2 : -((1 - d) / 2));
+        }
     }
+    if ((style & FSF_UNDERLINED) && tf->tf_Baseline + 1 < tf->tf_YSize)
+        row_underline(tmpl + (tf->tf_Baseline + 1) * tbpr, tbpr, -itl - x0, width + smear + itr - x0);
 
     top = rp->cp_y - tf->tf_Baseline;
     t.rp = rp;
