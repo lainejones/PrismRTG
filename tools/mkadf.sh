@@ -1,7 +1,8 @@
 #!/bin/sh
 # mkadf.sh - the install floppy: out/PrismRTG-<release>.adf, an 880 KB (DD)
 # FFS disk named PrismRTG with the install drawer's contents at its root
-# (insert it, open it, double-click Install_PrismRTG). The whole drawer fits.
+# (insert it, open it, double-click Install_PrismRTG). All of it but
+# PrismRTG.guide, which is the ReadMe once more: the whole drawer no longer fits.
 # Run in WSL after mkpkg.sh; needs amitools' xdftool (~/amitools-venv).
 #
 # SPDX-License-Identifier: GPL-3.0-only
@@ -16,6 +17,7 @@ ADF=$(pwd)/out/PrismRTG-$VER.adf
 S=$(mktemp -d)
 cp -r "$D/." "$S/"
 cp dist/Disk.info "$S/Disk.info"
+rm -f "$S/PrismRTG.guide" "$S/PrismRTG.guide.info"
 
 rm -f "$ADF"
 "$X" "$ADF" create + format PrismRTG ffs >/dev/null
