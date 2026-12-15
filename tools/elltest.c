@@ -26,12 +26,16 @@
 #include <proto/dos.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct IntuitionBase *IntuitionBase;
 struct GfxBase *GfxBase;
 
 #define W 128
 #define H 96
+#define STRIDE ((W + 15) & ~15)             /* ReadPixelArray8 rows are a multiple of 16 wide */
+static UBYTE pa[STRIDE * H], pb[STRIDE * H];
+static struct RastPort trp;
 
 static ULONG seed;
 static LONG rnd(LONG n)
@@ -136,7 +140,9 @@ int main(void)
                            WA_Borderless, TRUE, WA_RMBTrap, TRUE,
                            WA_CustomScreen, (ULONG)scr, TAG_DONE);
     bm = AllocBitMap(W + 80, H + 40, 8, BMF_CLEAR, NULL);
-    if (!w || !bm)
+    InitRastPort(&trp);
+    trp.BitMap = AllocBitMap(STRIDE, 1, 8, 0, NULL);
+    if (!w || !bm || !trp.BitMap)
         printf("elltest: no window or no memory\n");
     else {
         struct RastPort nrp;
@@ -160,11 +166,15 @@ int main(void)
             play(&nrp, ox, oy, back);
             play(w->RPort, ox, oy, back);
             WaitBlit();
+            /* whole rows at a time; a pixel at a time only on a row that differs */
+            ReadPixelArray8(&nrp, ox, oy, ox + W - 1, oy + H - 1, pa, &trp);
+            ReadPixelArray8(w->RPort, ox, oy, ox + W - 1, oy + H - 1, pb, &trp);
             for (y = 0; y < H; y++)
-                for (x = 0; x < W; x++) {
-                    LONG a = ReadPixel(&nrp, ox + x, oy + y), b = ReadPixel(w->RPort, ox + x, oy + y);
-                    if (a != b && !wrong++) { fx = x; fy = y; fa = a; fb = b; }
-                }
+                if (memcmp(pa + y * STRIDE, pb + y * STRIDE, W))
+                    for (x = 0; x < W; x++) {
+                        LONG a = ReadPixel(&nrp, ox + x, oy + y), b = ReadPixel(w->RPort, ox + x, oy + y);
+                        if (a != b && !wrong++) { fx = x; fy = y; fa = a; fb = b; }
+                    }
             pen = nrp.cp_x != w->RPort->cp_x || nrp.cp_y != w->RPort->cp_y;
             done++;
             if (wrong || pen) {
@@ -181,6 +191,7 @@ int main(void)
         printf("elltest: %ld of %ld checks failed\n", (long)bad, (long)done);
     }
     if (bm) { WaitBlit(); FreeBitMap(bm); }
+    if (trp.BitMap) FreeBitMap(trp.BitMap);
     if (w) CloseWindow(w);
     if (own) CloseScreen(own);
     CloseLibrary((struct Library *)GfxBase);
