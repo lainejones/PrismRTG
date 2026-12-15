@@ -46,6 +46,9 @@ static struct Window *w;
 static struct RastPort *rp;
 static LONG bad, done;
 static UBYTE chunky[64 * 16];
+#define STRIDE ((WW + 15) & ~15)            /* ReadPixelArray8 rows are a multiple of 16 wide */
+static UBYTE seen[STRIDE * WH];
+static struct RastPort trp;                 /* its one-row bitmap is made in main */
 static UWORD tmpl[16 * 4];
 
 static void back(void)
@@ -65,9 +68,11 @@ static void check(const char *what)
     LONG x, y, out = 0, in = 0, fx = 0, fy = 0;
     WaitBlit();
     old = InstallClipRegion(w->WLayer, NULL);
+    /* whole rows at a time: a pixel at a time takes minutes on a 68030 */
+    ReadPixelArray8(rp, 0, 0, WW - 1, WH - 1, seen, &trp);
     for (y = 0; y < WH; y++)
         for (x = 0; x < WW; x++) {
-            LONG c = ReadPixel(rp, x, y);
+            LONG c = seen[y * STRIDE + x];
             if (x >= RX0 && x <= RX1 && y >= RY0 && y <= RY1)
                 in += c != 1;
             else if (c != 1 && !out++) { fx = x; fy = y; }
@@ -203,7 +208,9 @@ int main(void)
     w = OpenWindowTags(NULL, WA_Left, 40, WA_Top, 40, WA_Width, WW, WA_Height, WH, WA_Borderless, TRUE,
                        WA_RMBTrap, TRUE, WA_SimpleRefresh, TRUE, WA_CustomScreen, (ULONG)scr, TAG_DONE);
     rg = NewRegion();
-    if (!w || !rg || !OrRectRegion(rg, &r))
+    InitRastPort(&trp);
+    trp.BitMap = AllocBitMap(STRIDE, 1, 8, 0, NULL);
+    if (!w || !rg || !trp.BitMap || !OrRectRegion(rg, &r))
         printf("cliptest: no window or no memory\n");
     else {
         rp = w->RPort;
@@ -225,6 +232,7 @@ int main(void)
     if (top) CloseWindow(top);
     if (w) CloseWindow(w);
     if (rg) DisposeRegion(rg);
+    if (trp.BitMap) FreeBitMap(trp.BitMap);
     CloseScreen(scr);
     CloseLibrary(LayersBase);
     CloseLibrary((struct Library *)GfxBase);

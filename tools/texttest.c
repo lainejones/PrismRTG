@@ -37,6 +37,9 @@ struct Library *DiskfontBase;
 #define W 600
 #define H 56
 
+#define STRIDE ((W + 15) & ~15)             /* ReadPixelArray8 rows are a multiple of 16 wide */
+static UBYTE pa[STRIDE * H], pb[STRIDE * H];
+
 static const char full[] = "Disk.info  1056 14-Mar-26 ----rwed Wij/_gy";
 static const char *line = full;
 static WORD len = sizeof(full) - 1;
@@ -81,7 +84,7 @@ int main(void)
     struct RDArgs *rd;
     struct Screen *scr;
     struct Window *w = NULL;
-    struct BitMap *bm = NULL;
+    struct BitMap *bm = NULL, *tbm = NULL;
     const char *a;
     LONG bad = 0, done = 0, i, f;
 
@@ -107,12 +110,15 @@ int main(void)
     w = OpenWindowTags(NULL, WA_Left, 16, WA_Top, 30, WA_Width, W + 40, WA_Height, H + 30, WA_Borderless, TRUE,
                        WA_RMBTrap, TRUE, WA_CustomScreen, (ULONG)scr, TAG_DONE);
     bm = AllocBitMap(W + 40, H + 30, 8, BMF_CLEAR, NULL);
-    if (!w || !bm)
+    tbm = AllocBitMap(STRIDE, 1, 8, 0, NULL);
+    if (!w || !bm || !tbm)
         printf("texttest: no window or no memory\n");
     else {
-        struct RastPort nrp;
+        struct RastPort nrp, trp;
         InitRastPort(&nrp);
         nrp.BitMap = bm;
+        InitRastPort(&trp);
+        trp.BitMap = tbm;
         for (f = 0; f < (LONG)(sizeof(want) / sizeof(want[0])); f++) {
             struct TextFont *tf = OpenFont(&want[f]);
             UBYTE style;
@@ -133,11 +139,15 @@ int main(void)
                     play(&nrp, tf, style, dm, sp, ox, oy);
                     play(w->RPort, tf, style, dm, sp, ox, oy);
                     WaitBlit();
+                    /* whole rows at a time: a pixel at a time takes an hour on a 68030 */
+                    ReadPixelArray8(&nrp, ox, oy, ox + W - 1, oy + H - 1, pa, &trp);
+                    ReadPixelArray8(w->RPort, ox, oy, ox + W - 1, oy + H - 1, pb, &trp);
                     for (y = 0; y < H; y++)
-                        for (x = 0; x < W; x++)
-                            if (ReadPixel(&nrp, ox + x, oy + y) != ReadPixel(w->RPort, ox + x, oy + y) && !wrong++) {
-                                fx = x; fy = y;
-                            }
+                        if (memcmp(pa + y * STRIDE, pb + y * STRIDE, W))
+                            for (x = 0; x < W; x++)
+                                if (ReadPixel(&nrp, ox + x, oy + y) != ReadPixel(w->RPort, ox + x, oy + y) && !wrong++) {
+                                    fx = x; fy = y;
+                                }
                     done++;
                     if (dump && v < 2) {
                         WORD k;
@@ -172,6 +182,7 @@ int main(void)
         printf("texttest: %ld of %ld checks failed\n", (long)bad, (long)done);
     }
     if (bm) { WaitBlit(); FreeBitMap(bm); }
+    if (tbm) FreeBitMap(tbm);
     if (w) CloseWindow(w);
     CloseScreen(scr);
     if (DiskfontBase) CloseLibrary(DiskfontBase);
