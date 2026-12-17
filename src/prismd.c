@@ -2654,35 +2654,44 @@ LONG h_SetRGB32CM(struct Regs *r)
     return 1;
 }
 
+/* ObtainPen / ObtainBestPenA through the original. The colour asked for is
+ * the pen's own only when the call took a free pen and set it: a pen that was
+ * shared already keeps the colour it has, which on ECS matches the one asked
+ * for in 4 bits a gun at best. The free count tells the two apart; its
+ * semaphore keeps other tasks' pens out of it (graphics takes the same one
+ * inside the call, and semaphores nest). */
+static void obtain_pen(APTR orig, struct Regs *r, BOOL setsColour)
+{
+    struct ColorMap *cm = (struct ColorMap *)r->a[0];
+    struct PaletteExtra *pe = cm ? cm->PalExtra : NULL;
+    ULONG cr = r->d[1], cg = r->d[2], cb = r->d[3];
+    UWORD nfree = 0;
+
+    if (pe) {
+        ObtainSemaphore(&pe->pe_Semaphore);
+        nfree = pe->pe_NFree;
+    }
+    call_regs(orig, r);
+    if (pe) {
+        if (r->d[0] != -1 && setsColour && pe->pe_NFree < nfree && cm->cm_vp)
+            record_vp(cm->cm_vp, r->d[0], cr, cg, cb);
+        ReleaseSemaphore(&pe->pe_Semaphore);
+    }
+    if (r->d[0] != -1)
+        cm_one(cm, r->d[0]);
+}
+
 /* ObtainPen(cm a0, n d0, r d1, g d2, b d3, flags d4) -> pen */
 LONG h_ObtainPen(struct Regs *r)
 {
-    struct ColorMap *cm = (struct ColorMap *)r->a[0];
-    ULONG cr = r->d[1], cg = r->d[2], cb = r->d[3];
-    call_regs(o_ObtainPen, r);
-    if (cm && cm->cm_vp && r->d[0] != -1)
-        record_vp(cm->cm_vp, r->d[0], cr, cg, cb);
-    if (r->d[0] != -1)
-        cm_one(cm, r->d[0]);
+    obtain_pen(o_ObtainPen, r, !(r->d[4] & PENF_NO_SETCOLOR));
     return 1;
 }
 
 /* ObtainBestPenA(cm a0, r d1, g d2, b d3, tags a1) -> pen */
 LONG h_ObtainBestPenA(struct Regs *r)
 {
-    struct ColorMap *cm = (struct ColorMap *)r->a[0];
-    ULONG cr = r->d[1], cg = r->d[2], cb = r->d[3];
-    call_regs(o_ObtainBestPenA, r);
-    /* a pen just allocated for this colour holds it exactly; a shared one
-     * that only came close keeps what it had */
-    if (cm && cm->cm_vp && r->d[0] != -1) {
-        struct PScreen *ps;
-        LOCK_QUIET();
-        if ((ps = ps_by_vp(cm->cm_vp)) && (ULONG)r->d[0] < 256 && !ps->palKnown[r->d[0]])
-            ps_record(ps, r->d[0], cr, cg, cb);
-        UNLOCK();
-        cm_one(cm, r->d[0]);
-    }
+    obtain_pen(o_ObtainBestPenA, r, TRUE);
     return 1;
 }
 
