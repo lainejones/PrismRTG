@@ -2700,10 +2700,10 @@ struct TmplCtx {
 static UBYTE xtmpl[8192];
 
 /* The RastPort's pens as the board's expand and pattern operations take
- * them: the pixel as the 68k stores it. Not always_inline: bebbo gcc 6.5.0b
+ * them: the pixel as the 68k stores it. Noinline: bebbo gcc 6.5.0b
  * forced it into tmpl_cb and then never loaded the board pointer before the
  * byte-aligned branch's expandRect call. */
-static inline void tmpl_pens(struct PBitMap *p, const struct RastPort *rp, ULONG *fgv, ULONG *bgv)
+static __attribute__((noinline)) void tmpl_pens(struct PBitMap *p, const struct RastPort *rp, ULONG *fgv, ULONG *bgv)
 {
     if (p->bpp == 4) {
         /* 32-bit: the four VRAM bytes, as the 68k stores the pixel */
