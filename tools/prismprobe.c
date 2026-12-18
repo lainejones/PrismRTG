@@ -138,6 +138,7 @@ static const char *known(UWORD mfr, UBYTE prod)
     if (mfr == 2193 && prod == 2)    return "Spectrum 28/24 registers -> picasso2 driver (emulation-tested)";
     if (mfr == 2092 && prod == 34)   return "Graffity VRAM -> picasso2 driver (emulation-tested)";
     if (mfr == 2092 && prod == 33)   return "Graffity registers -> picasso2 driver (emulation-tested)";
+    if (mfr == 8512 && prod == 34)   return "CyberVision 64 -> s3trio driver (emulation-tested)";
     if (mfr == 0x1398 && prod == 5)  return "SAGA (Vampire V4) -> saga driver (test, BOARD=SAGA)";
     if (mfr == 0x1398 && prod == 8)  return "SAGA (Apollo A6000) -> saga driver (test, BOARD=SAGA)";
     if (mfr == 0x139c && prod == 0x30) return "MiSTer Minimig RTG -> minimig driver (BOARD=MINIMIG)";
