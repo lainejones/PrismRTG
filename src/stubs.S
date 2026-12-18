@@ -223,6 +223,56 @@ _stub_ReadPixel:
         PATCH ChangeVPBitMap
         PATCH CoerceMode
 
+| text_gather8(cd, off, dst, count, mod): h_Text's template for a string in
+| an 8x8 font (render.c text_fixed8). Character i's eight glyph rows, at
+| cd + off[i] and mod bytes apart, go down column i of dst, whose rows are
+| count bytes apart. In assembly because the compiler's code for this loop
+| changed with every change near it - row pointers kept on the stack, or
+| reloaded for each store - and plain topaz text lost 3 to 9% on the 68030
+| three times over (2026-10-14, 1.5 beta 8, 2026-12-18). Here nothing but
+| the glyph and the template is read or written in the loop. The next
+| character's offset is loaded before this character's rows are copied
+| (a 68060 stalls when an index is loaded just before its use), so one
+| word past off[count - 1] is read: the caller's table has room for it.
+| count is 1..256; needs the 68020's scaled index.
+        .globl  _text_gather8
+_text_gather8:
+        movem.l d2-d3/a2-a5,-(sp)
+        move.l  28(sp),a5               | cd
+        move.l  32(sp),a1               | off
+        move.l  36(sp),a2               | dst: rows 0, 1, 2
+        move.l  40(sp),d2               | count
+        move.l  44(sp),d1               | mod
+        lea     (a2,d2.l*2),a3
+        adda.l  d2,a3                   | rows 3, 4, 5
+        lea     (a3,d2.l*2),a4
+        adda.l  d2,a4                   | rows 6, 7
+        move.l  d2,d0
+        subq.w  #1,d0
+        move.w  (a1)+,d3
+1:      lea     (a5,d3.w),a0
+        move.w  (a1)+,d3
+        move.b  (a0),(a2)
+        adda.l  d1,a0
+        move.b  (a0),(a2,d2.l)
+        adda.l  d1,a0
+        move.b  (a0),(a2,d2.l*2)
+        adda.l  d1,a0
+        move.b  (a0),(a3)
+        adda.l  d1,a0
+        move.b  (a0),(a3,d2.l)
+        adda.l  d1,a0
+        move.b  (a0),(a3,d2.l*2)
+        adda.l  d1,a0
+        move.b  (a0),(a4)
+        move.b  (a0,d1.l),(a4,d2.l)
+        addq.l  #1,a2
+        addq.l  #1,a3
+        addq.l  #1,a4
+        dbra    d0,1b
+        movem.l (sp)+,d2-d3/a2-a5
+        rts
+
 | LONG call_regs(APTR fn, struct Regs *r): call fn with every register
 | loaded from *r (the original function, from a handler that wants to run
 | it first and act afterwards); its d0 goes back into r->d[0] and is

@@ -2749,7 +2749,13 @@ static void tmpl_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
         ULONG rb = ((ULONG)w + 7) >> 3, k, fgv, bgv;
         UBYTE invb = (dm & INVERSVID) ? 0xff : 0;
         LONG sbit0 = t->srcBit + (bx0 - ox - t->tx);
-        tmpl_pens(p, rp, &fgv, &bgv);
+        /* 8 and 16-bit, where nearly all text is drawn: the pens here, no
+         * call (tmpl_pens as a call cost Text 2-3% on the 68030) */
+        if (p->bpp <= 2) {
+            fgv = pixval(p, rp->FgPen);
+            bgv = pixval(p, rp->BgPen);
+        } else
+            tmpl_pens(p, rp, &fgv, &bgv);
         if (!invb && !(sbit0 & 7) && sbit0 >= 0) {
             /* byte-aligned (unclipped text always is): the template rows
              * go to the chip as they are */
@@ -3049,132 +3055,128 @@ static void row_underline(UBYTE *row, WORD n, WORD a, WORD b)
     }
 }
 
+/* Text is three functions on purpose. In one, the compiler shared its
+ * registers and stack frame between the topaz path and the general one, and
+ * a change to either moved the other: soft styles in the general path (1.5
+ * beta 8) made plain topaz text 3.5% slower on the 68030 without touching a
+ * line of it. Each path now has its own registers; h_Text only decides. */
+
+/* stubs.S: the template of a string in an 8x8 font */
+void text_gather8(const UBYTE *cd, const WORD *off, UBYTE *dst, ULONG count, ULONG mod);
+
 /* Fixed 8-pixel fonts (topaz 8: Workbench, Shells, most windows) with no
  * style or extra spacing: every glyph is one byte per row at a byte offset
  * in the font data, so the template is a byte per character per row - no
  * extent pass, no shifting, rows contiguous for the chip. FALSE: not this
  * kind of string (nothing drawn). */
-LONG h_Text(struct Regs *r)
+static __attribute__((noinline)) BOOL text_fixed8(struct RastPort *rp, struct TextFont *tf, const UBYTE *str,
+                                                  WORD count, UBYTE *pool)
 {
-    TRACE("Text");
-    FOREIGN(h_Text, 1);
-    struct RastPort *rp = (struct RastPort *)r->a[1];
-    const UBYTE *str = (const UBYTE *)r->a[0];
-    WORD count = (WORD)r->d[0], i, smear, x0, x1, width, cx, top, itl = 0, itr = 0;
-    struct TextFont *tf;
-    const ULONG *loc;
-    const WORD *space, *kern;
-    /* The caller's stack (Workbench, IPrefs, input.device: often 4 KB,
-     * already deep in Intuition and layers) is no place for the 1.8 KB of
-     * template and glyph tables this used to keep there - it overflowed at
-     * boot on Kickstart 3.1. They come from the static pool (text_buf_get:
-     * claimed without waiting, AllocVec when all are taken). */
-    UBYTE style, *pool, *stackbuf, *tmpl;
+    const ULONG *loc = tf->tf_CharLoc;
+    struct TmplCtx t;
+    WORD i, top;
+    WORD *off = (WORD *)(pool + TEXT_TMPL);     /* byte offsets, under 32 K */
+    UBYTE *msk = pool + TEXT_TMPL + 512, gy;
+    {
+        /* each character's glyph offset from glyphTab (worked out once
+         * per font and character, not per call); a separate loop from
+         * the gather below - merged into it, the 68030 build kept the
+         * eight row offsets on the stack and Text got 10% slower */
+        const UWORD id = glyph_font_id(tf);
+        for (i = 0; i < count; i++) {
+            ULONG e = glyphTab[str[i]];
+            if ((UWORD)(e >> 16) != id)
+                e = glyph_entry(tf, str[i], id);
+            if ((UWORD)e == GLYPH_NONE)
+                break;
+            off[i] = (UWORD)e;
+        }
+    }
+    if (i == count) {
+        const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
+        UBYTE *o = pool;
+        if (tf->tf_YSize == 8) {
+            /* topaz 8: each glyph's eight rows down its own column of the
+             * template, unrolled. No offset is loaded just before it is
+             * used as an index (the 68060 stalls on that), and the loop
+             * runs once a character instead of once a row: copying a
+             * 4-character string's template took 4.5 us instead of 9.4 on
+             * the A4000's 68060 and 26 instead of 33 on a 68030 (timed
+             * alone from the ROM font, 2026-10-14) */
+#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__)
+            /* stubs.S: off[count] is read too (and not used) - off has 256
+             * entries and the masks behind it */
+            text_gather8(cd, off, o, count, tf->tf_Modulo);
+#else
+            const UWORD mod = tf->tf_Modulo;
+            for (i = 0; i < count; i++) {
+                const UBYTE *s = cd + off[i];
+                UBYTE *d = o + i;
+                d[0]         = s[0];
+                d[count]     = s[mod];
+                d[2 * count] = s[2 * mod];
+                d[3 * count] = s[3 * mod];
+                d[4 * count] = s[4 * mod];
+                d[5 * count] = s[5 * mod];
+                d[6 * count] = s[6 * mod];
+                d[7 * count] = s[7 * mod];
+            }
+#endif
+        } else {
+            /* other heights (XEN 9, a Shell's own 8-wide font): a row at
+             * a time, one read and one write a byte */
+            for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo) {
+                const WORD *op = off;
+                UBYTE *e = o + count;
+                while (o < e)
+                    *o++ = cd[*op++];
+            }
+        }
+        goto drawn;
+    }
+    for (i = 0; i < count; i++) {
+        ULONG l = loc[glyph_index(tf, str[i])];
+        UWORD bo = l >> 16, bw = l & 0xffff;
+        if ((bo & 7) || bw > 8)
+            break;
+        off[i] = bo >> 3;
+        msk[i] = (UBYTE)(0xff00 >> bw);
+    }
+    if (i == count) {
+        const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
+        UBYTE *o = pool;
+        /* glyphs narrower than a byte (whole-byte ones went above) */
+        for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo)
+            for (i = 0; i < count; i++)
+                *o++ = cd[off[i]] & msk[i];
+    drawn:
+        top = rp->cp_y - tf->tf_Baseline;
+        t.rp = rp;
+        t.src = pool;
+        t.srcBit = 0;
+        t.srcMod = count;
+        t.tx = rp->cp_x;
+        t.ty = top;
+        clip_rp_q(rp, t.tx, top, rp->cp_x + count * 8 - 1, top + tf->tf_YSize - 1, tmpl_cb,
+                  &t, (LONG)count * 8 * tf->tf_YSize <= QUICK_AREA);
+        rp->cp_x += count * 8;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* any font, style and spacing: the string as one 1-bit template */
+static __attribute__((noinline)) void text_general(struct RastPort *rp, struct TextFont *tf, const UBYTE *str,
+                                                   WORD count, UBYTE *pool, UBYTE style)
+{
+    WORD i, smear, x0, x1, width, cx, top, itl = 0, itr = 0;
+    const ULONG *loc = tf->tf_CharLoc;
+    const WORD *space = tf->tf_CharSpace, *kern = tf->tf_CharKern;
+    UBYTE *stackbuf = pool, *tmpl;
     ULONG tbpr, size;
     struct TmplCtx t;
 
-    if (!rp_is_prism(rp))
-        return 0;
-    if (!(tf = rp->Font) || count <= 0)
-        return 1;
-    if (!(pool = text_buf_get(TEXT_POOLBUF)))
-        return 1;
-    stackbuf = pool;
-    loc = tf->tf_CharLoc;
-    space = tf->tf_CharSpace;
-    kern = tf->tf_CharKern;
-    style = rp->AlgoStyle & ~tf->tf_Style;
     smear = (style & FSF_BOLD) ? (tf->tf_BoldSmear ? tf->tf_BoldSmear : 1) : 0;
-
-    /* Fixed 8-pixel fonts (topaz 8: Workbench, Shells, most windows) with
-     * no style or extra spacing: every glyph is one byte per row at a byte
-     * offset in the font data, so the template is a byte per character per
-     * row - no extent pass, no shifting, rows contiguous for the chip. */
-    if (tf->tf_XSize == 8 && !(tf->tf_Flags & FPF_PROPORTIONAL) && !kern && !space &&
-        !style && !rp->TxSpacing && count <= 256 && (ULONG)count * tf->tf_YSize + 4 <= TEXT_TMPL) {
-        WORD *off = (WORD *)(pool + TEXT_TMPL);     /* byte offsets, under 32 K */
-        UBYTE *msk = pool + TEXT_TMPL + 512, gy;
-        {
-            /* each character's glyph offset from glyphTab (worked out once
-             * per font and character, not per call); a separate loop from
-             * the gather below - merged into it, the 68030 build kept the
-             * eight row offsets on the stack and Text got 10% slower */
-            const UWORD id = glyph_font_id(tf);
-            for (i = 0; i < count; i++) {
-                ULONG e = glyphTab[str[i]];
-                if ((UWORD)(e >> 16) != id)
-                    e = glyph_entry(tf, str[i], id);
-                if ((UWORD)e == GLYPH_NONE)
-                    break;
-                off[i] = (UWORD)e;
-            }
-        }
-        if (i == count) {
-            const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
-            UBYTE *o = stackbuf;
-            if (tf->tf_YSize == 8) {
-                /* topaz 8: each glyph's eight rows down its own column of the
-                 * template, unrolled. No offset is loaded just before it is
-                 * used as an index (the 68060 stalls on that), and the loop
-                 * runs once a character instead of once a row: copying a
-                 * 4-character string's template took 4.5 us instead of 9.4 on
-                 * the A4000's 68060 and 26 instead of 33 on a 68030 (timed
-                 * alone from the ROM font, 2026-10-14) */
-                const UWORD mod = tf->tf_Modulo;
-                for (i = 0; i < count; i++) {
-                    const UBYTE *s = cd + off[i];
-                    UBYTE *d = o + i;
-                    d[0]         = s[0];
-                    d[count]     = s[mod];
-                    d[2 * count] = s[2 * mod];
-                    d[3 * count] = s[3 * mod];
-                    d[4 * count] = s[4 * mod];
-                    d[5 * count] = s[5 * mod];
-                    d[6 * count] = s[6 * mod];
-                    d[7 * count] = s[7 * mod];
-                }
-            } else {
-                /* other heights (XEN 9, a Shell's own 8-wide font): a row at
-                 * a time, one read and one write a byte */
-                for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo) {
-                    const WORD *op = off;
-                    UBYTE *e = o + count;
-                    while (o < e)
-                        *o++ = cd[*op++];
-                }
-            }
-            goto drawn;
-        }
-        for (i = 0; i < count; i++) {
-            ULONG l = loc[glyph_index(tf, str[i])];
-            UWORD bo = l >> 16, bw = l & 0xffff;
-            if ((bo & 7) || bw > 8)
-                break;
-            off[i] = bo >> 3;
-            msk[i] = (UBYTE)(0xff00 >> bw);
-        }
-        if (i == count) {
-            const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
-            UBYTE *o = stackbuf;
-            /* glyphs narrower than a byte (whole-byte ones went above) */
-            for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo)
-                for (i = 0; i < count; i++)
-                    *o++ = cd[off[i]] & msk[i];
-        drawn:
-            top = rp->cp_y - tf->tf_Baseline;
-            t.rp = rp;
-            t.src = stackbuf;
-            t.srcBit = 0;
-            t.srcMod = count;
-            t.tx = rp->cp_x;
-            t.ty = top;
-            clip_rp_q(rp, t.tx, top, rp->cp_x + count * 8 - 1, top + tf->tf_YSize - 1, tmpl_cb,
-                      &t, (LONG)count * 8 * tf->tf_YSize <= QUICK_AREA);
-            rp->cp_x += count * 8;
-            text_buf_put(pool);
-            return 1;
-        }
-    }
 
     /* extent: the advance [0, width) plus any glyph overhang. A character
      * advances by its kern AND its space, as graphics.library's Text and
@@ -3205,7 +3207,7 @@ LONG h_Text(struct Regs *r)
     if (x1 <= x0) {
         rp->cp_x += width;
         text_buf_put(pool);
-        return 1;
+        return;
     }
 
     /* the string as one 1-bit template, origin at x0 */
@@ -3215,7 +3217,7 @@ LONG h_Text(struct Regs *r)
         tmpl = stackbuf;
     else if (!(tmpl = AllocVec(size, MEMF_ANY))) {
         text_buf_put(pool);
-        return 1;
+        return;
     }
     memset(tmpl, 0, size);
     cx = 0;
@@ -3271,6 +3273,38 @@ LONG h_Text(struct Regs *r)
         FreeVec(tmpl);
     text_buf_put(pool);
     rp->cp_x += width;
+}
+
+/* Text(rp a1, string a0, count d0) */
+LONG h_Text(struct Regs *r)
+{
+    TRACE("Text");
+    FOREIGN(h_Text, 1);
+    struct RastPort *rp = (struct RastPort *)r->a[1];
+    const UBYTE *str = (const UBYTE *)r->a[0];
+    WORD count = (WORD)r->d[0];
+    struct TextFont *tf;
+    /* The caller's stack (Workbench, IPrefs, input.device: often 4 KB,
+     * already deep in Intuition and layers) is no place for the 1.8 KB of
+     * template and glyph tables this used to keep there - it overflowed at
+     * boot on Kickstart 3.1. They come from the static pool (text_buf_get:
+     * claimed without waiting, AllocVec when all are taken). */
+    UBYTE style, *pool;
+
+    if (!rp_is_prism(rp))
+        return 0;
+    if (!(tf = rp->Font) || count <= 0)
+        return 1;
+    if (!(pool = text_buf_get(TEXT_POOLBUF)))
+        return 1;
+    style = rp->AlgoStyle & ~tf->tf_Style;
+    if (tf->tf_XSize == 8 && !(tf->tf_Flags & FPF_PROPORTIONAL) && !tf->tf_CharKern && !tf->tf_CharSpace &&
+        !style && !rp->TxSpacing && count <= 256 && (ULONG)count * tf->tf_YSize + 4 <= TEXT_TMPL &&
+        text_fixed8(rp, tf, str, count, pool)) {
+        text_buf_put(pool);
+        return 1;
+    }
+    text_general(rp, tf, str, count, pool, style);
     return 1;
 }
 
@@ -3370,17 +3404,19 @@ static void scale_put(struct ScaleJob *j, LONG y, const UWORD *col)
         if (bpp == 1) {
             for (x = 0; x < dw; x++) out[x] = in[col[x]];
         } else if (bpp == 2) {
-            UBYTE *o = out;
-            for (x = 0; x < dw; x++, o += 2) {
-                const UBYTE *q = in + ((ULONG)col[x] << 1);
-                o[0] = q[0]; o[1] = q[1];
-            }
+            /* a pixel is one word move, as in the pixel loop this replaced:
+             * byte by byte, 16-bit scaling was a fifth slower than before
+             * on the 68030 (PrismBench, 2026-12-18). The 68020 and later
+             * move words and longs at any address. */
+            copyrow_word *o = (copyrow_word *)out;
+            const copyrow_word *q = (const copyrow_word *)in;
+            for (x = 0; x < dw; x++)
+                o[x] = q[col[x]];
         } else if (bpp == 4) {
-            UBYTE *o = out;
-            for (x = 0; x < dw; x++, o += 4) {
-                const UBYTE *q = in + ((ULONG)col[x] << 2);
-                o[0] = q[0]; o[1] = q[1]; o[2] = q[2]; o[3] = q[3];
-            }
+            copyrow_long *o = (copyrow_long *)out;
+            const copyrow_long *q = (const copyrow_long *)in;
+            for (x = 0; x < dw; x++)
+                o[x] = q[col[x]];
         } else {
             UBYTE *o = out;
             for (x = 0; x < dw; x++, o += 3) {
