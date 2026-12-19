@@ -48,6 +48,16 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 9
+  MUI 5 windows open about twice as fast: MUI 5 fills its window
+  backgrounds with FillPixelArray, which PrismRTG filled a pixel at a
+  time on 15/16-bit screens. The card does the fill now. Thanks to Acill
+  on the PrismRTG Discord for the report.
+  RectFill with an area pattern, BitMapScale, WritePixelArray8 and
+  WriteChunkyPixels are faster. Thanks to fboldog.
+  CyberVision 64: the S3 Trio64 driver now finds and sets up the card.
+  Thanks to codewiz.
+
 New in 1.5 beta 8
   Text: bold, italic and underlined text is drawn the way the ROM draws
   it. Bold text was one pixel a character too wide, so Directory Opus 5

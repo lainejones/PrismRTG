@@ -114,6 +114,23 @@ enum PrismResult board_ellipse(struct PrismBoard *b,const struct PrismSurface *d
         return PR_DECLINED;
     return finish(b,b->ops->ellipse(b,d,cx,cy,a,bb,x0,y0,x1,y1,c));
 }
+/* a pattern the operation can take: rows, nrows a power of two up to 256,
+ * the first pixel's bit and row inside the pattern */
+static BOOL pattern_ok(const UWORD *rows,UWORD nrows,UWORD xoff,UWORD yoff)
+{
+    return rows && nrows && nrows <= 256 && !(nrows & (nrows-1)) && xoff < 16 && yoff < nrows;
+}
+enum PrismResult board_pattern(struct PrismBoard *b,const struct PrismSurface *d,
+    UWORD x,UWORD y,UWORD w,UWORD h,const UWORD *rows,UWORD nrows,UWORD xoff,UWORD yoff,
+    ULONG fg,ULONG bg,BOOL tr)
+{
+    if (!board_rect(d,x,y,w,h) || !ready(b,d) || !pattern_ok(rows,nrows,xoff,yoff))
+        return PR_DECLINED;
+    /* a driver built before the operation existed has a shorter table */
+    if (!b->ops || offsetof(struct PrismOps, pattern) >= b->opsSize || !b->ops->pattern)
+        return PR_DECLINED;
+    return finish(b,b->ops->pattern(b,d,x,y,w,h,rows,nrows,xoff,yoff,fg,bg,tr));
+}
 
 /* ---- defaults for the optional board callbacks --------------------------
  * A driver with only setMode and setDisplayStart gets these. */

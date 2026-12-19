@@ -46,6 +46,38 @@ static void t_fill(struct RastPort *rp, LONG i)
 
 static const char line[] = "The quick brown fox jumps over the lazy dog";
 
+/* RectFill with an area pattern (P96Speed's "RectFill() Pattern"): 2 and
+ * 8 rows, at an x that is not a multiple of 16 */
+static UWORD fillPat[8] = { 0xaaaa, 0x5555, 0xf0f0, 0x0f0f, 0xff00, 0x00ff, 0x8421, 0x1248 };
+static void t_fill_pat(struct RastPort *rp, LONG i)
+{
+    SetAPen(rp, (i & 7) + 1); SetBPen(rp, 0); SetDrMd(rp, JAM2);
+    SetAfPt(rp, fillPat, 1);
+    RectFill(rp, 13, 20, 112, 119);
+    SetAfPt(rp, NULL, 0);
+}
+static void t_fill_pat8(struct RastPort *rp, LONG i)
+{
+    SetAPen(rp, (i & 7) + 1); SetDrMd(rp, JAM1);
+    SetAfPt(rp, fillPat, 3);
+    RectFill(rp, 13, 20, 112, 119);
+    SetAfPt(rp, NULL, 0);
+}
+static void t_fill_pat_big(struct RastPort *rp, LONG i)
+{
+    SetAPen(rp, (i & 7) + 1); SetBPen(rp, 0); SetDrMd(rp, JAM2);
+    SetAfPt(rp, fillPat, 1);
+    RectFill(rp, 5, 20, 324, 259);
+    SetAfPt(rp, NULL, 0);
+}
+static void t_fill_pat_small(struct RastPort *rp, LONG i)
+{
+    SetAPen(rp, (i & 7) + 1); SetBPen(rp, 0); SetDrMd(rp, JAM2);
+    SetAfPt(rp, fillPat, 1);
+    RectFill(rp, 421 + (i & 7) * 16, 20, 452 + (i & 7) * 16, 51);
+    SetAfPt(rp, NULL, 0);
+}
+
 static void t_text1(struct RastPort *rp, LONG i)
 {
     SetDrMd(rp, JAM1); SetAPen(rp, 1);
@@ -158,6 +190,28 @@ static void t_area(struct RastPort *rp, LONG i)
 }
 
 static struct BitMap *planarBM, *friendBM;
+
+/* BitMapScale (P96Speed's "BitMapScaling()"): 32x32 of a friend bitmap to
+ * 128x128 in the screen's bitmap, inside the window */
+static struct Window *scaleWin;
+static void t_scale(struct RastPort *rp, LONG i)
+{
+    struct BitScaleArgs a;
+    (void)rp;
+    memset(&a, 0, sizeof a);
+    a.bsa_SrcX = i & 31; a.bsa_SrcWidth = 32; a.bsa_SrcHeight = 32;
+    a.bsa_XSrcFactor = a.bsa_YSrcFactor = 32; a.bsa_XDestFactor = a.bsa_YDestFactor = 128;
+    a.bsa_DestX = scaleWin->LeftEdge + scaleWin->BorderLeft + 10 + (i & 3);
+    a.bsa_DestY = scaleWin->TopEdge + scaleWin->BorderTop + 20;
+    a.bsa_SrcBitMap = friendBM; a.bsa_DestBitMap = scaleWin->RPort->BitMap;
+    BitMapScale(&a);
+}
+
+/* the nearest source pixel, as graphics.library's ScalerDiv rounds */
+static LONG scale_ref(LONG i, LONG sf, LONG df)
+{
+    return (i * sf + (sf < df ? (sf - 1) / 2 : df / 2)) / df;
+}
 
 static void t_blit_planar(struct RastPort *rp, LONG i)
 {
@@ -350,6 +404,10 @@ int main(void)
     run("Draw ~390 px line", t_lines, w->RPort, "lines", 1);
     run("WritePixel", t_pixels, w->RPort, "pix", 1);
     run("RectFill 8x8", t_fill_small, w->RPort, "Kpix", 0);
+    run("RectFill 100x100 pat 2", t_fill_pat, w->RPort, "Kpix", 10);
+    run("RectFill 100x100 pat 8", t_fill_pat8, w->RPort, "Kpix", 10);
+    run("RectFill 320x240 pat 2", t_fill_pat_big, w->RPort, "Kpix", 77);
+    run("RectFill 32x32 pat 2", t_fill_pat_small, w->RPort, "Kpix", 1);
     run("  SetAPen alone", t_setapen, w->RPort, "calls", 1);
     run("  WritePixel, no SetAPen", t_pixel_only, w->RPort, "pix", 1);
     run("  ReadPixel", t_readpixel, w->RPort, "pix", 1);
@@ -443,6 +501,9 @@ int main(void)
             run("Blit masked planar", t_mask_planar, w->RPort, "Kpix", 2);
             run("Blit masked friend", t_mask_friend, w->RPort, "Kpix", 2);
         }
+        scaleWin = w;
+        if (w->Width >= 150 && w->Height >= 160)
+            run("BitMapScale 32x32 to 128x128", t_scale, w->RPort, "Kpix", 16);
         if (depth == 8 && s->ViewPort.ColorMap && s->ViewPort.ColorMap->Count >= 256) {
             /* exactness: every pen, blitted at odd x offsets, read back
              * (8-bit-deep screens only: a shallower native screen has
@@ -832,6 +893,97 @@ int main(void)
                                 printf("  fill WRONG at %ld,%ld: %ld\n", (long)x, (long)y, (long)got);
                         }
                 printf("  fill check: %ld wrong of %ld\n", (long)bad, (long)total);
+            }
+
+            /* patterned fills: every pixel against the pattern, anchored at
+             * the RastPort's origin, JAM1 and JAM2, with and without
+             * INVERSVID, 2 and 8 rows, at x mod 16 = 0, 5 and 11 */
+            {
+                static const UBYTE dms[4] = { JAM1, JAM2, JAM1 | INVERSVID, JAM2 | INVERSVID };
+                LONG total = 0, m, sz, xo;
+                bad = 0;
+                for (sz = 1; sz <= 3; sz += 2)
+                    for (m = 0; m < 4; m++)
+                        for (xo = 0; xo < 3; xo++) {
+                            LONG x0 = 304 + (LONG)(xo * 5 + xo * xo) % 16 + xo * 48, y0 = 203 + m * 23 + sz;
+                            LONG x1 = x0 + 41, y1 = y0 + 19;
+                            SetDrMd(w->RPort, JAM1); SetAPen(w->RPort, 3);
+                            RectFill(w->RPort, x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+                            SetDrMd(w->RPort, dms[m]); SetAPen(w->RPort, 77); SetBPen(w->RPort, 9);
+                            SetAfPt(w->RPort, fillPat, sz);
+                            RectFill(w->RPort, x0, y0, x1, y1);
+                            SetAfPt(w->RPort, NULL, 0);
+                            WaitBlit();
+                            for (y = y0 - 2; y <= y1 + 2; y++)
+                                for (x = x0 - 2; x <= x1 + 2; x++, total++) {
+                                    LONG in = x >= x0 && x <= x1 && y >= y0 && y <= y1, want = 3, got;
+                                    if (in) {
+                                        LONG bit = (fillPat[y & ((1 << sz) - 1)] >> (15 - (x & 15))) & 1;
+                                        if (dms[m] & INVERSVID) bit ^= 1;
+                                        want = bit ? 77 : (dms[m] & JAM2) ? 9 : 3;
+                                    }
+                                    got = ReadPixel(w->RPort, x, y);
+                                    if (got != want && bad++ < 3)
+                                        printf("  pattern fill WRONG at %ld,%ld (size %ld, mode %ld): %ld, not %ld\n",
+                                               (long)x, (long)y, (long)sz, (long)m, (long)got, (long)want);
+                                }
+                        }
+                printf("  pattern fill check: %ld wrong of %ld\n", (long)bad, (long)total);
+            }
+
+            /* BitMapScale: a friend bitmap of random pens scaled into the
+             * screen up and down, every pixel against the nearest source
+             * pixel, and the one-pixel frame around it untouched */
+            {
+                static const WORD f[][4] = { { 1, 4, 1, 4 }, { 2, 5, 3, 7 }, { 1, 3, 1, 2 }, { 3, 2, 2, 1 }, { 5, 3, 1, 1 } };
+                struct BitMap *sb = AllocBitMap(64, 32, 8, BMF_CLEAR, w->RPort->BitMap);
+                LONG total = 0, k2;
+                bad = 0;
+                if (sb) {
+                    struct RastPort brp;
+                    ULONG sd = 4711;
+                    InitRastPort(&brp);
+                    brp.BitMap = sb;
+                    for (y = 0; y < 32; y++)
+                        for (x = 0; x < 64; x++) {
+                            sd = sd * 1103515245UL + 12345UL;
+                            SetAPen(&brp, 16 + (sd >> 16) % 200);
+                            WritePixel(&brp, x, y);
+                        }
+                    for (k2 = 0; k2 < 5; k2++) {
+                        struct BitScaleArgs a;
+                        LONG ox = w->LeftEdge + w->BorderLeft, oy = w->TopEdge + w->BorderTop;
+                        LONG dx = 300 + k2, dy = 200, sw = 40 - k2 * 3, sh = 24 - k2 * 2;
+                        SetDrMd(w->RPort, JAM1); SetAPen(w->RPort, 3);
+                        RectFill(w->RPort, dx - 2, dy - 2, dx + 200, dy + 175);
+                        WaitBlit();
+                        memset(&a, 0, sizeof a);
+                        a.bsa_SrcX = 3 + k2; a.bsa_SrcY = 2 + k2;
+                        a.bsa_SrcWidth = sw; a.bsa_SrcHeight = sh;
+                        a.bsa_XSrcFactor = f[k2][0]; a.bsa_XDestFactor = f[k2][1];
+                        a.bsa_YSrcFactor = f[k2][2]; a.bsa_YDestFactor = f[k2][3];
+                        a.bsa_DestX = ox + dx; a.bsa_DestY = oy + dy;
+                        a.bsa_SrcBitMap = sb; a.bsa_DestBitMap = w->RPort->BitMap;
+                        BitMapScale(&a);
+                        WaitBlit();
+                        for (y = -1; y <= (LONG)a.bsa_DestHeight; y++)
+                            for (x = -1; x <= (LONG)a.bsa_DestWidth; x++, total++) {
+                                LONG want = 3, got;
+                                if (x >= 0 && y >= 0 && x < (LONG)a.bsa_DestWidth && y < (LONG)a.bsa_DestHeight) {
+                                    LONG sx = scale_ref(x, f[k2][0], f[k2][1]), sy = scale_ref(y, f[k2][2], f[k2][3]);
+                                    if (sx >= sw) sx = sw - 1;
+                                    if (sy >= sh) sy = sh - 1;
+                                    want = ReadPixel(&brp, 3 + k2 + sx, 2 + k2 + sy);
+                                }
+                                got = ReadPixel(w->RPort, dx + x, dy + y);
+                                if (got != want && bad++ < 3)
+                                    printf("  scale WRONG at %ld,%ld (case %ld): %ld, not %ld\n",
+                                           (long)x, (long)y, (long)k2, (long)got, (long)want);
+                            }
+                    }
+                    FreeBitMap(sb);
+                }
+                printf("  scale check: %ld wrong of %ld\n", (long)bad, (long)total);
             }
             FreeBitMap(lb);
         }

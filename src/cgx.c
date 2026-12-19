@@ -396,6 +396,25 @@ static void fill_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     UWORD v16;
     UBYTE v8;
 
+    /* A fill on the card where it can (MUI 5 paints its backgrounds with
+     * FillPixelArray): written pixel by pixel into VRAM it cost 43% of a
+     * MUI 5 window opening on a ZZ9000, whose VRAM is across Zorro III.
+     * The same test as p96.c's fill_cb. */
+    if (!f->invert && p->inVram && BOARD_CAN(p->bd, fill) && (LONG)n * (by1 - by0 + 1) >= 12 &&
+        (p->bpp <= 2 || (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
+         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
+        UBYTE px[4] = { 0, 0, 0, 0 };
+        ULONG v;
+        if (p->bpp == 1) v = nearest(p, f->rgb);
+        else {
+            pf_put(p->fmt, f->rgb, px);
+            v = p->bpp == 2 ? (((ULONG)px[0] << 8) | px[1]) :
+                p->bpp == 3 ? (((ULONG)px[0] << 16) | ((ULONG)px[1] << 8) | px[2]) :
+                (((ULONG)px[0] << 24) | ((ULONG)px[1] << 16) | ((ULONG)px[2] << 8) | px[3]);
+        }
+        if (pbm_fill(p, p->bpp, bx0, by0, n, by1 - by0 + 1, v) == PR_DONE)
+            return;
+    }
     if (p->bpp >= 3) {
         fill_deep(p, f, bx0, by0, by1, n);
         return;
@@ -406,8 +425,15 @@ static void fill_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
         UBYTE *row = p->pix + (ULONG)y * p->bpr + bx0 * p->bpp;
         if (p->bpp == 2) {
             UWORD *w = (UWORD *)row;
-            if (f->invert) for (x = 0; x < n; x++) w[x] ^= 0xffff;
-            else           for (x = 0; x < n; x++) w[x] = v16;
+            WORD k = n;
+            if (f->invert) { for (x = 0; x < n; x++) w[x] ^= 0xffff; continue; }
+            /* two pixels a write: half the bus cycles into VRAM */
+            if (((ULONG)w & 2) && k) { *w++ = v16; k--; }
+            {
+                ULONG *l = (ULONG *)w, v2 = ((ULONG)v16 << 16) | v16;
+                for (x = k >> 1; x > 0; x--) *l++ = v2;
+                if (k & 1) *(UWORD *)l = v16;
+            }
         } else {
             if (f->invert) for (x = 0; x < n; x++) row[x] ^= 0xff;
             else           memset(row, v8, n);

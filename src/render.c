@@ -1419,6 +1419,8 @@ static void solid_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 
 void blt_template(struct RastPort *rp, const UBYTE *src, WORD srcBit, WORD srcMod,
                   WORD x, WORD y, WORD w, WORD h);
+static BOOL rectfill_pattern(struct RastPort *rp, struct FillCtx *f, WORD x0, WORD y0, WORD x1, WORD y1,
+                             WORD rows, WORD band, WORD words);
 
 static void do_rectfill(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
                         const UBYTE *tmask, UWORD tbpr)
@@ -1452,6 +1454,9 @@ static void do_rectfill(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
         UWORD *t;
         while (band < 32 && band < h)
             band <<= 1;
+        /* a board with a pattern operation: one clip pass, no template */
+        if (rectfill_pattern(rp, &f, x0, y0, x1, y1, rows, band, words))
+            return;
         if ((t = AllocVec((ULONG)words * 2 * band, MEMF_ANY))) {
             for (j = 0; j < band; j++) {
                 UWORD pat = rp->AreaPtrn[(y0 + j) & (rows - 1)];
@@ -2694,6 +2699,42 @@ struct TmplCtx {
 /* the piece's template, byte aligned, for the board's colour expansion */
 static UBYTE xtmpl[8192];
 
+/* The RastPort's pens as the board's expand and pattern operations take
+ * them: the pixel as the 68k stores it. Noinline: bebbo gcc 6.5.0b
+ * forced it into tmpl_cb and then never loaded the board pointer before the
+ * byte-aligned branch's expandRect call. */
+static __attribute__((noinline)) void tmpl_pens(struct PBitMap *p, const struct RastPort *rp, ULONG *fgv, ULONG *bgv)
+{
+    if (p->bpp == 4) {
+        /* 32-bit: the four VRAM bytes, as the 68k stores the pixel */
+        UBYTE e[4] = { 0, 0, 0, 0 };
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
+        *fgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
+        *bgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
+    } else if (p->bpp == 3) {
+        /* 24-bit: the three VRAM bytes as $00b0b1b2 */
+        UBYTE e[4] = { 0, 0, 0, 0 };
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
+        *fgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
+        pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
+        *bgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
+    } else {
+        *fgv = pixval(p, rp->FgPen);
+        *bgv = pixval(p, rp->BgPen);
+    }
+}
+
+/* the board can expand or pattern-fill on this bitmap in this draw mode */
+static inline __attribute__((always_inline)) BOOL tmpl_board(struct PBitMap *p, const struct RastPort *rp,
+                                                             LONG area)
+{
+    return p->inVram && rp->Mask == 0xff && !(rp->DrawMode & COMPLEMENT) && area >= 64 &&
+        (p->bpp <= 2 ||
+         (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
+         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)));
+}
+
 static void tmpl_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                     WORD ox, WORD oy, void *ctx)
 {
@@ -2704,32 +2745,17 @@ static void tmpl_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 
     /* On the card's blitter (Cirrus colour expansion): JAM1 = transparent,
      * JAM2 = opaque, INVERSVID = the template inverted. */
-    if (BOARD_CAN(p->bd, expand) && p->inVram && rp->Mask == 0xff && !(dm & COMPLEMENT) &&
-        (LONG)w * h >= 64 &&
-        (p->bpp <= 2 ||
-         (p->bpp == 3 && (p->bd->flags & PBF_BLIT_24)) ||
-         (p->bpp == 4 && (p->bd->flags & PBF_BLIT_32)))) {
+    if (BOARD_CAN(p->bd, expand) && tmpl_board(p, rp, (LONG)w * h)) {
         ULONG rb = ((ULONG)w + 7) >> 3, k, fgv, bgv;
         UBYTE invb = (dm & INVERSVID) ? 0xff : 0;
         LONG sbit0 = t->srcBit + (bx0 - ox - t->tx);
-        if (p->bpp == 4) {
-            /* 32-bit: the four VRAM bytes, as the 68k stores the pixel */
-            UBYTE e[4] = { 0, 0, 0, 0 };
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
-            fgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
-            bgv = ((ULONG)e[0] << 24) | ((ULONG)e[1] << 16) | ((ULONG)e[2] << 8) | e[3];
-        } else if (p->bpp == 3) {
-            /* 24-bit: the three VRAM bytes as $00b0b1b2 */
-            UBYTE e[4] = { 0, 0, 0, 0 };
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->FgPen), e);
-            fgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
-            pf_put(p->fmt, pen_rgb(p->rgbTab, rp->BgPen), e);
-            bgv = ((ULONG)e[0] << 16) | ((ULONG)e[1] << 8) | e[2];
-        } else {
+        /* 8 and 16-bit, where nearly all text is drawn: the pens here, no
+         * call (tmpl_pens as a call cost Text 2-3% on the 68030) */
+        if (p->bpp <= 2) {
             fgv = pixval(p, rp->FgPen);
             bgv = pixval(p, rp->BgPen);
-        }
+        } else
+            tmpl_pens(p, rp, &fgv, &bgv);
         if (!invb && !(sbit0 & 7) && sbit0 >= 0) {
             /* byte-aligned (unclipped text always is): the template rows
              * go to the chip as they are */
@@ -2768,6 +2794,101 @@ void blt_template(struct RastPort *rp, const UBYTE *src, WORD srcBit, WORD srcMo
     t.tx = x;
     t.ty = y;
     clip_rp_q(rp, x, y, x + w - 1, y + h - 1, tmpl_cb, &t, (LONG)w * h <= QUICK_AREA);
+}
+
+/* ---- RectFill with an area pattern on a board with a pattern operation ---
+ * The band path (do_rectfill) builds a template band of 32 rows and hands
+ * it over once per band, so a rectangle of height h pays h / 32 clip
+ * passes, template uploads and expand setups. Here the whole rectangle is
+ * one clip pass, and each piece goes to the board with the pattern words
+ * themselves. A piece the board declines is drawn from a template band as
+ * before, built on the first decline. */
+struct PatCtx {
+    struct RastPort *rp;
+    struct FillCtx *f;           /* for the pixel path, if no memory     */
+    UWORD *t;                    /* template band, or NULL until needed  */
+    WORD  rows, band, words;     /* pattern rows, band rows, words a row */
+    WORD  x0, y0;                /* rp coords of the rectangle           */
+};
+
+static UWORD patinv[256];        /* INVERSVID: the pattern inverted      */
+
+static void pattern_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
+                       WORD ox, WORD oy, void *ctx)
+{
+    struct PatCtx *c = ctx;
+    struct RastPort *rp = c->rp;
+    struct TmplCtx t;
+    WORD w = bx1 - bx0 + 1, h = by1 - by0 + 1, y, n, j, k;
+    UBYTE dm = rp->DrawMode;
+
+    if (BOARD_CAN(p->bd, pattern) && tmpl_board(p, rp, (LONG)w * h)) {
+        const UWORD *pr = rp->AreaPtrn;
+        ULONG fgv, bgv;
+        tmpl_pens(p, rp, &fgv, &bgv);
+        if (dm & INVERSVID) {
+            for (j = 0; j < c->rows; j++)
+                patinv[j] = (UWORD)~pr[j];
+            pr = patinv;
+        }
+        /* the pattern is anchored at the RastPort's origin */
+        if (pbm_hw_pattern(p, bx0, by0, w, h, pr, c->rows, (bx0 - ox) & 15, (by0 - oy) & (c->rows - 1),
+                           fgv, bgv, !(dm & JAM2)) == PR_DONE)
+            return;
+    }
+    if (!c->t) {
+        /* the band of do_rectfill: rows from y0, rotated so bit 0 is x0 */
+        UWORD sh = c->x0 & 15;
+        if (!(c->t = AllocVec((ULONG)c->words * 2 * c->band, MEMF_ANY))) {
+            fill_cb(p, bx0, by0, bx1, by1, ox, oy, c->f);
+            return;
+        }
+        for (j = 0; j < c->band; j++) {
+            UWORD pat = rp->AreaPtrn[(c->y0 + j) & (c->rows - 1)];
+            if (sh)
+                pat = (UWORD)((pat << sh) | (pat >> (16 - sh)));
+            for (k = 0; k < c->words; k++)
+                c->t[(LONG)j * c->words + k] = pat;
+        }
+    }
+    /* the band is a whole number of pattern heights: any template row
+     * congruent to the piece's row mod rows starts it */
+    t.rp = rp;
+    t.src = (const UBYTE *)c->t;
+    t.srcBit = 0;
+    t.srcMod = c->words * 2;
+    t.tx = c->x0;
+    for (y = by0; y <= by1; y += n) {
+        WORD skip = (y - oy - c->y0) & (c->rows - 1);
+        n = c->band - skip;
+        if (n > by1 - y + 1)
+            n = by1 - y + 1;
+        t.ty = y - oy - skip;
+        tmpl_cb(p, bx0, y, bx1, y + n - 1, ox, oy, &t);
+    }
+}
+
+/* TRUE: drawn (do_rectfill's pattern case, band rows a whole number of
+ * pattern heights); FALSE: the bitmap's board has no pattern operation */
+static BOOL rectfill_pattern(struct RastPort *rp, struct FillCtx *f, WORD x0, WORD y0, WORD x1, WORD y1,
+                             WORD rows, WORD band, WORD words)
+{
+    struct PBitMap *p = pbm_get(rp->BitMap);
+    struct PatCtx c;
+    if (!p || !BOARD_CAN(p->bd, pattern))
+        return FALSE;
+    c.rp = rp;
+    c.f = f;
+    c.t = NULL;
+    c.rows = rows;
+    c.band = band;
+    c.words = words;
+    c.x0 = x0;
+    c.y0 = y0;
+    clip_rp_q(rp, x0, y0, x1, y1, pattern_cb, &c, (LONG)(x1 - x0 + 1) * (y1 - y0 + 1) <= QUICK_AREA);
+    if (c.t)
+        FreeVec(c.t);
+    return TRUE;
 }
 
 /* BltTemplate(src a0, xSrc d0, srcMod d1, rp a1, xDest d2, yDest d3,
@@ -2934,132 +3055,128 @@ static void row_underline(UBYTE *row, WORD n, WORD a, WORD b)
     }
 }
 
+/* Text is three functions on purpose. In one, the compiler shared its
+ * registers and stack frame between the topaz path and the general one, and
+ * a change to either moved the other: soft styles in the general path (1.5
+ * beta 8) made plain topaz text 3.5% slower on the 68030 without touching a
+ * line of it. Each path now has its own registers; h_Text only decides. */
+
+/* stubs.S: the template of a string in an 8x8 font */
+void text_gather8(const UBYTE *cd, const WORD *off, UBYTE *dst, ULONG count, ULONG mod);
+
 /* Fixed 8-pixel fonts (topaz 8: Workbench, Shells, most windows) with no
  * style or extra spacing: every glyph is one byte per row at a byte offset
  * in the font data, so the template is a byte per character per row - no
  * extent pass, no shifting, rows contiguous for the chip. FALSE: not this
  * kind of string (nothing drawn). */
-LONG h_Text(struct Regs *r)
+static __attribute__((noinline)) BOOL text_fixed8(struct RastPort *rp, struct TextFont *tf, const UBYTE *str,
+                                                  WORD count, UBYTE *pool)
 {
-    TRACE("Text");
-    FOREIGN(h_Text, 1);
-    struct RastPort *rp = (struct RastPort *)r->a[1];
-    const UBYTE *str = (const UBYTE *)r->a[0];
-    WORD count = (WORD)r->d[0], i, smear, x0, x1, width, cx, top, itl = 0, itr = 0;
-    struct TextFont *tf;
-    const ULONG *loc;
-    const WORD *space, *kern;
-    /* The caller's stack (Workbench, IPrefs, input.device: often 4 KB,
-     * already deep in Intuition and layers) is no place for the 1.8 KB of
-     * template and glyph tables this used to keep there - it overflowed at
-     * boot on Kickstart 3.1. They come from the static pool (text_buf_get:
-     * claimed without waiting, AllocVec when all are taken). */
-    UBYTE style, *pool, *stackbuf, *tmpl;
+    const ULONG *loc = tf->tf_CharLoc;
+    struct TmplCtx t;
+    WORD i, top;
+    WORD *off = (WORD *)(pool + TEXT_TMPL);     /* byte offsets, under 32 K */
+    UBYTE *msk = pool + TEXT_TMPL + 512, gy;
+    {
+        /* each character's glyph offset from glyphTab (worked out once
+         * per font and character, not per call); a separate loop from
+         * the gather below - merged into it, the 68030 build kept the
+         * eight row offsets on the stack and Text got 10% slower */
+        const UWORD id = glyph_font_id(tf);
+        for (i = 0; i < count; i++) {
+            ULONG e = glyphTab[str[i]];
+            if ((UWORD)(e >> 16) != id)
+                e = glyph_entry(tf, str[i], id);
+            if ((UWORD)e == GLYPH_NONE)
+                break;
+            off[i] = (UWORD)e;
+        }
+    }
+    if (i == count) {
+        const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
+        UBYTE *o = pool;
+        if (tf->tf_YSize == 8) {
+            /* topaz 8: each glyph's eight rows down its own column of the
+             * template, unrolled. No offset is loaded just before it is
+             * used as an index (the 68060 stalls on that), and the loop
+             * runs once a character instead of once a row: copying a
+             * 4-character string's template took 4.5 us instead of 9.4 on
+             * the A4000's 68060 and 26 instead of 33 on a 68030 (timed
+             * alone from the ROM font, 2026-10-14) */
+#if defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__)
+            /* stubs.S: off[count] is read too (and not used) - off has 256
+             * entries and the masks behind it */
+            text_gather8(cd, off, o, count, tf->tf_Modulo);
+#else
+            const UWORD mod = tf->tf_Modulo;
+            for (i = 0; i < count; i++) {
+                const UBYTE *s = cd + off[i];
+                UBYTE *d = o + i;
+                d[0]         = s[0];
+                d[count]     = s[mod];
+                d[2 * count] = s[2 * mod];
+                d[3 * count] = s[3 * mod];
+                d[4 * count] = s[4 * mod];
+                d[5 * count] = s[5 * mod];
+                d[6 * count] = s[6 * mod];
+                d[7 * count] = s[7 * mod];
+            }
+#endif
+        } else {
+            /* other heights (XEN 9, a Shell's own 8-wide font): a row at
+             * a time, one read and one write a byte */
+            for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo) {
+                const WORD *op = off;
+                UBYTE *e = o + count;
+                while (o < e)
+                    *o++ = cd[*op++];
+            }
+        }
+        goto drawn;
+    }
+    for (i = 0; i < count; i++) {
+        ULONG l = loc[glyph_index(tf, str[i])];
+        UWORD bo = l >> 16, bw = l & 0xffff;
+        if ((bo & 7) || bw > 8)
+            break;
+        off[i] = bo >> 3;
+        msk[i] = (UBYTE)(0xff00 >> bw);
+    }
+    if (i == count) {
+        const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
+        UBYTE *o = pool;
+        /* glyphs narrower than a byte (whole-byte ones went above) */
+        for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo)
+            for (i = 0; i < count; i++)
+                *o++ = cd[off[i]] & msk[i];
+    drawn:
+        top = rp->cp_y - tf->tf_Baseline;
+        t.rp = rp;
+        t.src = pool;
+        t.srcBit = 0;
+        t.srcMod = count;
+        t.tx = rp->cp_x;
+        t.ty = top;
+        clip_rp_q(rp, t.tx, top, rp->cp_x + count * 8 - 1, top + tf->tf_YSize - 1, tmpl_cb,
+                  &t, (LONG)count * 8 * tf->tf_YSize <= QUICK_AREA);
+        rp->cp_x += count * 8;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* any font, style and spacing: the string as one 1-bit template */
+static __attribute__((noinline)) void text_general(struct RastPort *rp, struct TextFont *tf, const UBYTE *str,
+                                                   WORD count, UBYTE *pool, UBYTE style)
+{
+    WORD i, smear, x0, x1, width, cx, top, itl = 0, itr = 0;
+    const ULONG *loc = tf->tf_CharLoc;
+    const WORD *space = tf->tf_CharSpace, *kern = tf->tf_CharKern;
+    UBYTE *stackbuf = pool, *tmpl;
     ULONG tbpr, size;
     struct TmplCtx t;
 
-    if (!rp_is_prism(rp))
-        return 0;
-    if (!(tf = rp->Font) || count <= 0)
-        return 1;
-    if (!(pool = text_buf_get(TEXT_POOLBUF)))
-        return 1;
-    stackbuf = pool;
-    loc = tf->tf_CharLoc;
-    space = tf->tf_CharSpace;
-    kern = tf->tf_CharKern;
-    style = rp->AlgoStyle & ~tf->tf_Style;
     smear = (style & FSF_BOLD) ? (tf->tf_BoldSmear ? tf->tf_BoldSmear : 1) : 0;
-
-    /* Fixed 8-pixel fonts (topaz 8: Workbench, Shells, most windows) with
-     * no style or extra spacing: every glyph is one byte per row at a byte
-     * offset in the font data, so the template is a byte per character per
-     * row - no extent pass, no shifting, rows contiguous for the chip. */
-    if (tf->tf_XSize == 8 && !(tf->tf_Flags & FPF_PROPORTIONAL) && !kern && !space &&
-        !style && !rp->TxSpacing && count <= 256 && (ULONG)count * tf->tf_YSize + 4 <= TEXT_TMPL) {
-        WORD *off = (WORD *)(pool + TEXT_TMPL);     /* byte offsets, under 32 K */
-        UBYTE *msk = pool + TEXT_TMPL + 512, gy;
-        {
-            /* each character's glyph offset from glyphTab (worked out once
-             * per font and character, not per call); a separate loop from
-             * the gather below - merged into it, the 68030 build kept the
-             * eight row offsets on the stack and Text got 10% slower */
-            const UWORD id = glyph_font_id(tf);
-            for (i = 0; i < count; i++) {
-                ULONG e = glyphTab[str[i]];
-                if ((UWORD)(e >> 16) != id)
-                    e = glyph_entry(tf, str[i], id);
-                if ((UWORD)e == GLYPH_NONE)
-                    break;
-                off[i] = (UWORD)e;
-            }
-        }
-        if (i == count) {
-            const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
-            UBYTE *o = stackbuf;
-            if (tf->tf_YSize == 8) {
-                /* topaz 8: each glyph's eight rows down its own column of the
-                 * template, unrolled. No offset is loaded just before it is
-                 * used as an index (the 68060 stalls on that), and the loop
-                 * runs once a character instead of once a row: copying a
-                 * 4-character string's template took 4.5 us instead of 9.4 on
-                 * the A4000's 68060 and 26 instead of 33 on a 68030 (timed
-                 * alone from the ROM font, 2026-10-14) */
-                const UWORD mod = tf->tf_Modulo;
-                for (i = 0; i < count; i++) {
-                    const UBYTE *s = cd + off[i];
-                    UBYTE *d = o + i;
-                    d[0]         = s[0];
-                    d[count]     = s[mod];
-                    d[2 * count] = s[2 * mod];
-                    d[3 * count] = s[3 * mod];
-                    d[4 * count] = s[4 * mod];
-                    d[5 * count] = s[5 * mod];
-                    d[6 * count] = s[6 * mod];
-                    d[7 * count] = s[7 * mod];
-                }
-            } else {
-                /* other heights (XEN 9, a Shell's own 8-wide font): a row at
-                 * a time, one read and one write a byte */
-                for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo) {
-                    const WORD *op = off;
-                    UBYTE *e = o + count;
-                    while (o < e)
-                        *o++ = cd[*op++];
-                }
-            }
-            goto drawn;
-        }
-        for (i = 0; i < count; i++) {
-            ULONG l = loc[glyph_index(tf, str[i])];
-            UWORD bo = l >> 16, bw = l & 0xffff;
-            if ((bo & 7) || bw > 8)
-                break;
-            off[i] = bo >> 3;
-            msk[i] = (UBYTE)(0xff00 >> bw);
-        }
-        if (i == count) {
-            const UBYTE *cd = (const UBYTE *)tf->tf_CharData;
-            UBYTE *o = stackbuf;
-            /* glyphs narrower than a byte (whole-byte ones went above) */
-            for (gy = 0; gy < tf->tf_YSize; gy++, cd += tf->tf_Modulo)
-                for (i = 0; i < count; i++)
-                    *o++ = cd[off[i]] & msk[i];
-        drawn:
-            top = rp->cp_y - tf->tf_Baseline;
-            t.rp = rp;
-            t.src = stackbuf;
-            t.srcBit = 0;
-            t.srcMod = count;
-            t.tx = rp->cp_x;
-            t.ty = top;
-            clip_rp_q(rp, t.tx, top, rp->cp_x + count * 8 - 1, top + tf->tf_YSize - 1, tmpl_cb,
-                      &t, (LONG)count * 8 * tf->tf_YSize <= QUICK_AREA);
-            rp->cp_x += count * 8;
-            text_buf_put(pool);
-            return 1;
-        }
-    }
 
     /* extent: the advance [0, width) plus any glyph overhang. A character
      * advances by its kern AND its space, as graphics.library's Text and
@@ -3090,7 +3207,7 @@ LONG h_Text(struct Regs *r)
     if (x1 <= x0) {
         rp->cp_x += width;
         text_buf_put(pool);
-        return 1;
+        return;
     }
 
     /* the string as one 1-bit template, origin at x0 */
@@ -3100,7 +3217,7 @@ LONG h_Text(struct Regs *r)
         tmpl = stackbuf;
     else if (!(tmpl = AllocVec(size, MEMF_ANY))) {
         text_buf_put(pool);
-        return 1;
+        return;
     }
     memset(tmpl, 0, size);
     cx = 0;
@@ -3156,6 +3273,38 @@ LONG h_Text(struct Regs *r)
         FreeVec(tmpl);
     text_buf_put(pool);
     rp->cp_x += width;
+}
+
+/* Text(rp a1, string a0, count d0) */
+LONG h_Text(struct Regs *r)
+{
+    TRACE("Text");
+    FOREIGN(h_Text, 1);
+    struct RastPort *rp = (struct RastPort *)r->a[1];
+    const UBYTE *str = (const UBYTE *)r->a[0];
+    WORD count = (WORD)r->d[0];
+    struct TextFont *tf;
+    /* The caller's stack (Workbench, IPrefs, input.device: often 4 KB,
+     * already deep in Intuition and layers) is no place for the 1.8 KB of
+     * template and glyph tables this used to keep there - it overflowed at
+     * boot on Kickstart 3.1. They come from the static pool (text_buf_get:
+     * claimed without waiting, AllocVec when all are taken). */
+    UBYTE style, *pool;
+
+    if (!rp_is_prism(rp))
+        return 0;
+    if (!(tf = rp->Font) || count <= 0)
+        return 1;
+    if (!(pool = text_buf_get(TEXT_POOLBUF)))
+        return 1;
+    style = rp->AlgoStyle & ~tf->tf_Style;
+    if (tf->tf_XSize == 8 && !(tf->tf_Flags & FPF_PROPORTIONAL) && !tf->tf_CharKern && !tf->tf_CharSpace &&
+        !style && !rp->TxSpacing && count <= 256 && (ULONG)count * tf->tf_YSize + 4 <= TEXT_TMPL &&
+        text_fixed8(rp, tf, str, count, pool)) {
+        text_buf_put(pool);
+        return 1;
+    }
+    text_general(rp, tf, str, count, pool, style);
     return 1;
 }
 
@@ -3205,6 +3354,79 @@ LONG h_BltBitMap(struct Regs *r)
 static ULONG scale_src(ULONG i, ULONG sf, ULONG df)
 {
     return (i * sf + (sf < df ? (sf - 1) / 2 : df / 2)) / df;
+}
+
+/* BitMapScale between two chunky bitmaps of one format, a row at a time.
+ * Pixel by pixel, every destination pixel was a read and a write of its
+ * own straight in VRAM: on a Zorro II card each a bus cycle, the read with
+ * wait states, so P96Speed's 32x32 to 128x128 took 16,384 of each (34 a
+ * second on an A2000, where a Picasso II+ does 39). Now each source row is
+ * read once, in longwords, into fast RAM, each destination row is made
+ * there and written in longwords, and a row that repeats the one above
+ * reuses it. Where the destination's repeats are regular (n rows from
+ * each source row, as in an upscale by a whole factor), the board copies
+ * them on the card (pbm_hw_copy_rows) and only one row in n crosses the
+ * bus. scaleIn and scaleOut are shared: used under the lock. */
+static ULONG scaleIn[MAXW + 2], scaleOut[MAXW + 2];
+
+struct ScaleJob {
+    const struct Surf *s, *d;
+    LONG sx, sy0, sw, sh, dx0, dy0, dw;
+    ULONG ys, yd;
+    LONG lastSy;                 /* the source row scaleOut holds, -1: none */
+};
+
+static LONG scale_row_src(const struct ScaleJob *j, LONG y)
+{
+    ULONG sy = scale_src(y, j->ys, j->yd);
+    return (sy >= (ULONG)j->sh ? j->sh - 1 : (LONG)sy) + j->sy0;
+}
+
+/* destination row y (from 0) from its source row: read and made only when
+ * the source row changed */
+static void scale_put(struct ScaleJob *j, LONG y, const UWORD *col)
+{
+    LONG sy = scale_row_src(j, y), x, dw = j->dw;
+    UBYTE bpp = j->s->bpp;
+    UBYTE *dp = j->d->pix + (ULONG)(j->dy0 + y) * j->d->bpr + (ULONG)j->dx0 * bpp;
+    /* scaleOut's bytes start at dp's alignment, so copy_row moves longwords
+     * both sides (CopyMem with equal alignments) */
+    UBYTE *out = (UBYTE *)scaleOut + ((ULONG)dp & 3);
+    if (sy != j->lastSy) {
+        const UBYTE *sp = j->s->pix + (ULONG)sy * j->s->bpr + (ULONG)j->sx * bpp;
+        const ULONG *sl = (const ULONG *)((ULONG)sp & ~3UL);
+        const UBYTE *in = (const UBYTE *)scaleIn + ((ULONG)sp & 3);
+        ULONG *il = scaleIn, k;
+        /* the source row in aligned longwords: one bus cycle pair each
+         * from a card (an aligned long never runs past an allocation) */
+        for (k = (((ULONG)sp & 3) + (ULONG)j->sw * bpp + 3) >> 2; k; k--)
+            *il++ = *sl++;
+        if (bpp == 1) {
+            for (x = 0; x < dw; x++) out[x] = in[col[x]];
+        } else if (bpp == 2) {
+            /* a pixel is one word move, as in the pixel loop this replaced:
+             * byte by byte, 16-bit scaling was a fifth slower than before
+             * on the 68030 (PrismBench, 2026-12-18). The 68020 and later
+             * move words and longs at any address. */
+            copyrow_word *o = (copyrow_word *)out;
+            const copyrow_word *q = (const copyrow_word *)in;
+            for (x = 0; x < dw; x++)
+                o[x] = q[col[x]];
+        } else if (bpp == 4) {
+            copyrow_long *o = (copyrow_long *)out;
+            const copyrow_long *q = (const copyrow_long *)in;
+            for (x = 0; x < dw; x++)
+                o[x] = q[col[x]];
+        } else {
+            UBYTE *o = out;
+            for (x = 0; x < dw; x++, o += 3) {
+                const UBYTE *q = in + (ULONG)col[x] * 3;
+                o[0] = q[0]; o[1] = q[1]; o[2] = q[2];
+            }
+        }
+        j->lastSy = sy;
+    }
+    copy_row(out, dp, (ULONG)dw * bpp);
 }
 
 /* BitMapScale(bitScaleArgs a0): a rectangle of one bitmap into another at
@@ -3270,27 +3492,52 @@ LONG h_BitMapScale(struct Regs *r)
         s.p->bd->waitBlit(s.p->bd);
     if (d.p && d.p->inVram && d.p->bd->waitBlit)
         d.p->bd->waitBlit(d.p->bd);
-    for (y = 0; y < dh; y++) {
+    if (s.pix && d.pix && s.bpp == d.bpp && s.fmt == d.fmt) {
+        /* the same chunky format: pixels as they are, a row at a time */
+        struct ScaleJob j;
+        LONG y1 = 0, n = 0, k = 0, pass;
+        j.s = &s; j.d = &d; j.sx = a->bsa_SrcX; j.sy0 = a->bsa_SrcY; j.sw = sw; j.sh = sh;
+        j.dx0 = dx0; j.dy0 = dy0; j.dw = dw; j.ys = ys; j.yd = yd;
+        /* regular repeats: from y1 (where the second source row starts), k
+         * runs of n rows each; rows outside them are written by the CPU.
+         * Not when the two bitmaps are one (the order of reads and writes
+         * stays the pixel loop's). */
+        if (d.p && d.p != s.p && dh >= 4) {
+            LONG first = scale_row_src(&j, 0), y, r;
+            for (y1 = 1; y1 < dh && scale_row_src(&j, y1) == first; y1++)
+                ;
+            for (y = y1, n = 0; y < dh && scale_row_src(&j, y) == scale_row_src(&j, y1); y++)
+                n++;
+            for (y = y1; n >= 2 && y + n <= dh; y += n) {
+                LONG sr = scale_row_src(&j, y);
+                for (r = 1; r < n && scale_row_src(&j, y + r) == sr; r++)
+                    ;
+                if (r != n || (y + n < dh && scale_row_src(&j, y + n) == sr))
+                    break;
+                k++;
+            }
+            if (n < 2 || k < 2)
+                k = 0;
+        }
+        for (pass = 0; pass < 2; pass++) {
+            j.lastSy = -1;
+            for (y = 0; y < dh; y++) {
+                BOOL rep = k && y >= y1 && y < y1 + n * k && (y - y1) % n;
+                if (rep == !pass)
+                    continue;
+                scale_put(&j, y, col);
+            }
+            if (!k || pass || pbm_hw_copy_rows(d.p, (UWORD)dx0, (UWORD)dw, (UWORD)(dy0 + y1),
+                                               (UWORD)n, (UWORD)k) == PR_DONE)
+                break;
+            if (d.p->bd->waitBlit)                   /* a copy may have started */
+                d.p->bd->waitBlit(d.p->bd);
+        }
+    } else for (y = 0; y < dh; y++) {
         ULONG sy = scale_src(y, ys, yd);
         if (sy >= (ULONG)sh) sy = sh - 1;
         sy += a->bsa_SrcY;
-        if (s.pix && d.pix && s.bpp == d.bpp && s.fmt == d.fmt) {
-            /* the same chunky format: pixels as they are */
-            const UBYTE *sp = s.pix + sy * s.bpr + (ULONG)a->bsa_SrcX * s.bpp;
-            UBYTE *dp = d.pix + (ULONG)(dy0 + y) * d.bpr + (ULONG)dx0 * d.bpp;
-            if (s.bpp == 1) {
-                for (x = 0; x < dw; x++) dp[x] = sp[col[x]];
-            } else if (s.bpp == 2) {
-                for (x = 0; x < dw; x++) ((UWORD *)dp)[x] = ((const UWORD *)sp)[col[x]];
-            } else if (s.bpp == 4) {
-                for (x = 0; x < dw; x++) ((ULONG *)dp)[x] = ((const ULONG *)sp)[col[x]];
-            } else {
-                for (x = 0; x < dw; x++, dp += 3) {
-                    const UBYTE *q = sp + (ULONG)col[x] * 3;
-                    dp[0] = q[0]; dp[1] = q[1]; dp[2] = q[2];
-                }
-            }
-        } else if (d.bpp >= 2) {
+        if (d.bpp >= 2) {
             /* into direct colour: through 0x00RRGGBB */
             UBYTE *dp = d.pix + (ULONG)(dy0 + y) * d.bpr + (ULONG)dx0 * d.bpp;
             surf_rgb(&s, a->bsa_SrcX, sy, sw, rgbRow, s.rgbTab ? s.rgbTab : d.rgbTab);
@@ -4206,6 +4453,18 @@ static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     struct ArrCtx *c = ctx;
     struct Surf s;
     WORD y, w = bx1 - bx0 + 1;
+    if (p->bpp == 1 && p->pix) {
+        /* pens as they are: a row at a time straight into the bitmap, no
+         * call per row (WritePixelArray8 and WriteChunkyPixels of 100x100,
+         * P96Speed's case) */
+        UBYTE *d = p->pix + (ULONG)by0 * p->bpr + bx0;
+        const UBYTE *a = c->buf + (LONG)(by0 - oy - c->y0) * c->bpr + (bx0 - ox - c->x0);
+        ULONG dbpr = p->bpr, abpr = c->bpr;
+        for (y = by0; y <= by1; y++, d += dbpr, a += abpr)
+            copy_row(a, d, (ULONG)w);
+        c->count += (LONG)w * (by1 - by0 + 1);
+        return;
+    }
     surf_from(p->bm, p, &s);
     for (y = by0; y <= by1; y++) {
         surf_write(&s, bx0, y, w, c->buf + (LONG)(y - oy - c->y0) * c->bpr + (bx0 - ox - c->x0),
