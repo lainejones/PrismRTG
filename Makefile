@@ -25,7 +25,7 @@ export PATH := /opt/amiga/bin:$(PATH)
 
 CC     = m68k-amigaos-gcc
 # -fno-tree-loop-distribute-patterns: no loops turned into calls to libnix's slow memset/memcpy
-CFLAGS = -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall \
+CFLAGS = -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -mno-bitfield -noixemul -Wall \
          -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk
 # PrismD and the driver modules: leave out functions nothing calls (debug helpers etc.)
 GC     = -ffunction-sections -fdata-sections -Wl,--gc-sections
@@ -128,7 +128,7 @@ $(eval $(call prog,PrismShow,tools/prismshow.c))
 # Hardware probes (real boards only) are among them, built so they cannot
 # rot unnoticed.
 TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmreq lastalert \
-        wintest prismlog copperlists p96test cgxtest mirrortest trapwatch tmpltest ropcheck \
+        wintest prismlog copperlists p96test cgxtest mirrortest trapwatch tmpltest ropcheck invcheck \
         vrampeek bigpointer movebench dragcheck dopusscreen busydraw stftest vramcheck \
         prismstate pencheck pentest icondraw scrolldamage clipdamage scrollbf areatest glpresent elltest \
         texttest cliptest filltest

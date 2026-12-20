@@ -803,8 +803,8 @@ enum PrismResult pbm_hw_rop(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD s
     if (d->bd != B || !HW_FAST(s) || !d->inVram || s->fmt != d->fmt ||
         !BOARD_CAN(B, rop) || !hw_rect(s,sx,sy,w,h) || !hw_rect(d,dx,dy,w,h))
         return PR_DECLINED;
-    if (s == d && sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h)
-        return PR_DECLINED;                /* overlapping inside one bitmap */
+    if (s == d && (mt & 0xf0) != 0x50 && sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h)
+        return PR_DECLINED;                /* overlapping inside one bitmap (0x50 reads no source) */
     hw_surface(s,&a);
     if (s == d) b = a; else hw_surface(d,&b);
     return hw_finish(B,B->ops->rop(B,&a,&b,sx,sy,dx,dy,w,h,mt));

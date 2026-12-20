@@ -415,6 +415,14 @@ static void fill_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
         if (pbm_fill(p, p->bpp, bx0, by0, n, by1 - by0 + 1, v) == PR_DONE)
             return;
     }
+    /* InvertPixelArray on the card: minterm 0x50, the rectangle as its own
+     * source. Every byte is inverted, which is what the loops below do at
+     * 8, 16 and 24 bits; at 32 bits they clear the unused byte, so that
+     * stays here. 200x200 at 16 bits took 54 ms on the CPU on a ZZ9000
+     * (a read and a write across Zorro III per pixel). */
+    if (f->invert && p->bpp <= 3 && (LONG)n * (by1 - by0 + 1) >= 64 &&
+        pbm_hw_rop(p, p, bx0, by0, bx0, by0, n, by1 - by0 + 1, 0x50) == PR_DONE)
+        return;
     if (p->bpp >= 3) {
         fill_deep(p, f, bx0, by0, by1, n);
         return;
