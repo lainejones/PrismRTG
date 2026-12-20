@@ -25,7 +25,7 @@ export PATH := /opt/amiga/bin:$(PATH)
 
 CC     = m68k-amigaos-gcc
 # -fno-tree-loop-distribute-patterns: no loops turned into calls to libnix's slow memset/memcpy
-CFLAGS = -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -mno-bitfield -noixemul -Wall \
+CFLAGS = -DPRISM_DEBUG -O2 -fno-tree-loop-distribute-patterns -m68020-60 -noixemul -Wall \
          -Wno-pointer-sign -fomit-frame-pointer -Isrc -Isrc/p96sdk
 # PrismD and the driver modules: leave out functions nothing calls (debug helpers etc.)
 GC     = -ffunction-sections -fdata-sections -Wl,--gc-sections
@@ -74,7 +74,7 @@ PROGRAMS += $(O)/$(1)
 $(O)/$(1): $(2) Makefile | $(DEP)
 	$$(call say,CC      $$@)
 	$$(Q)$$(CC) $$(CFLAGS) $(3) -s -o $$@ $(2) $(4)
-	@$$(CC) $$(CFLAGS) $(3) -MM -MP -MT $$@ $(2) > $(DEP)/$(1).d
+	@$$(CC) $$(CFLAGS) $(3) -MM -MP -MT $$@ $(filter-out %.o,$(2)) > $(DEP)/$(1).d
 endef
 
 # M0 tools
@@ -85,8 +85,15 @@ endif
 
 # M1
 PRISMD_SRC = src/prismd.c src/prefs.c src/bitmap.c src/present.c src/render.c src/gels.c \
-             src/selftest.c src/pointer.c src/cgx.c src/cgxvideo.c src/p96.c src/stubs.S src/p2c.S \
+             src/selftest.c src/pointer.c $(O)/cgx.o src/cgxvideo.c src/p96.c src/stubs.S src/p2c.S \
              src/boardops.c src/driver_loader.c src/arexx.c src/area.c
+# cgx.c alone without bit-field instructions: gcc picks BFEXTU on memory for the pixel
+# format conversions, slow on a 68060 (RGB to 565: 115 us a row of 200, 59 without).
+# Not the whole build: the 68030's lines lose 2% without them.
+$(O)/cgx.o: src/cgx.c $(wildcard src/*.h) Makefile
+	$(call say,CC      $@)
+	$(Q)$(CC) $(CFLAGS) $(GC) -mno-bitfield -c -o $@ src/cgx.c
+
 $(eval $(call prog,PrismD,$(PRISMD_SRC),$(GC),-lm))
 $(eval $(call prog,PrismScreen,tools/prismscreen.c tools/m8tests.c))
 $(eval $(call prog,PrismMouse,tools/prismmouse.c))
