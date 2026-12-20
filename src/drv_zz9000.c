@@ -196,6 +196,7 @@ struct ZZPriv {
     ULONG p2dOff;          /* P2D's own block at the top of VRAM (0 = none) */
     BOOL  p2dValid;        /* p2dTab is what the block's table holds     */
     BOOL  p2dMask;         /* the firmware has OP_P2D_MASK               */
+    UBYTE ropAll;          /* minterm blits: 0 not tried, 1 all sixteen, 2 the four */
     ULONG p2dTab[256];     /* ... the colour table as last written there */
 };
 
@@ -406,10 +407,13 @@ static void zz_DrawLine(struct PrismBoard *b, ULONG dst, ULONG pitch, UBYTE bpp,
     zz_DrawLineMode(b,dst,pitch,bpp,x,y,dx,dy,colour,zz_cm(bpp));
 }
 
-static void zz_WaitBlit(struct PrismBoard *b)
-{
-    (void)R16(b, REG_DMA_OP);         /* commands are synchronous: a fence */
-}
+/* No waitBlit and no read after a command. A command is done when the
+ * write to DMA_OP ends: the card holds that bus cycle until the ARM has
+ * run it. A register read as a fence added nothing and cost one more trip
+ * to the ARM for every fill, copy, text and line: 2.5 us on firmware
+ * 2.9.1, 6.7 us on 3.0 (A4000/68060, 2026-12-19). Checked there with the
+ * 68060's store buffer on: 90,000 reads of the last pixel straight after
+ * a fill, some 100 us long, never saw the old value. */
 
 /* Storage limits apply to byte copies regardless of the pixel layout. */
 static BOOL zz_storage(struct PrismBoard *b,const struct PrismSurface *s)
@@ -435,7 +439,7 @@ static enum PrismResult zz_fill(struct PrismBoard *b,const struct PrismSurface *
 {
     if(!zz_surface(b,d)) return PR_DECLINED;
     zz_FillRectMode(b,d->offset,d->pitch,d->bpp,x,y,w,h,c,zz_surface_cm(d));
-    zz_WaitBlit(b);return PR_DONE;
+    return PR_DONE;
 }
 static enum PrismResult zz_copy(struct PrismBoard *b,const struct PrismSurface *s,
     const struct PrismSurface *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h)
@@ -450,7 +454,7 @@ static enum PrismResult zz_copy(struct PrismBoard *b,const struct PrismSurface *
         zz_CopyBetween(b,s->offset+(ULONG)sy*s->pitch+(ULONG)sx*s->bpp,s->pitch,
             d->offset+(ULONG)dy*d->pitch+(ULONG)dx*d->bpp,d->pitch,w*d->bpp,h);
     else return PR_DECLINED;
-    zz_WaitBlit(b);return PR_DONE;
+    return PR_DONE;
 }
 static enum PrismResult zz_expand(struct PrismBoard *b,const struct PrismSurface *d,
     UWORD x,UWORD y,UWORD w,UWORD h,const UBYTE *src,ULONG mod,ULONG fg,ULONG bg,BOOL tr)
@@ -458,37 +462,70 @@ static enum PrismResult zz_expand(struct PrismBoard *b,const struct PrismSurface
     if(!zz_surface(b,d) || d->pitch>65535) return PR_DECLINED;
     if(!zz_ExpandRectMode(b,d->offset,d->pitch,d->bpp,x,y,w,h,src,mod,fg,bg,tr,zz_surface_cm(d)))
         return PR_DECLINED;
-    zz_WaitBlit(b);return PR_DONE;
+    return PR_DONE;
 }
 static enum PrismResult zz_line(struct PrismBoard *b,const struct PrismSurface *d,
     WORD x,WORD y,WORD dx,WORD dy,ULONG c)
 {
     if(!zz_surface(b,d)) return PR_DECLINED;
     zz_DrawLineMode(b,d->offset,d->pitch,d->bpp,x,y,dx,dy,c,zz_surface_cm(d));
-    zz_WaitBlit(b);return PR_DONE;
+    return PR_DONE;
+}
+/* Does the firmware compute every minterm? Firmware up to 3.0 has only
+ * ONLYDST, INVERT, EOR and NEOR right: its copy_rect_nomask hands the
+ * source to pixel macros that want it inverted for the odd minterms, and
+ * in 8-bit modes they store to column x, not x + the destination's start,
+ * so ONLYSRC and AND land up to 3 bytes to the left (seen with ropcheck on
+ * the A4000, 2026-10-23; found in gfx.c 2026-12-19). No version number
+ * tells a fixed firmware apart, so four minterms are tried once on 8 bytes
+ * in P2D's block, the destination one byte off a longword. */
+static BOOL zz_rop_probe(struct PrismBoard *b)
+{
+    static const UBYTE ops[4] = { 1, 4, 8, 13 };  /* NOR, ONLYSRC, AND, NOTONLYDST */
+    struct ZZPriv *p = b->priv;
+    volatile UBYTE *o = b->vram + p->p2dOff;
+    BOOL ok = TRUE;
+    UWORD k, i;
+    if (!p->p2dOff) return FALSE;
+    Forbid();
+    for (k = 0; k < 4; k++) {
+        for (i = 0; i < 8; i++) {
+            o[i] = (UBYTE)(0x35 + i * 0x1d);
+            o[17 + i] = (UBYTE)(0x0f ^ (i * 0x53));
+        }
+        zz_CopyBetweenOp(b, p->p2dOff, 64, p->p2dOff + 17, 64, 8, 1, ops[k]);
+        for (i = 0; i < 8; i++) {
+            UBYTE sv = (UBYTE)(0x35 + i * 0x1d), dv = (UBYTE)(0x0f ^ (i * 0x53)), r = 0;
+            if (ops[k] & 8) r |= sv & dv;
+            if (ops[k] & 4) r |= sv & ~dv;
+            if (ops[k] & 2) r |= ~sv & dv;
+            if (ops[k] & 1) r |= ~sv & ~dv;
+            if (o[17 + i] != r) ok = FALSE;
+        }
+    }
+    GD8(p, GD_MINTERM, MINTERM_SRC);
+    p->p2dValid = FALSE;               /* the colour table's first bytes were used */
+    Permit();
+    return ok;
 }
 /* A minterm blit between two bitmaps (the core's rop): the firmware's
  * copy_rect_nomask with the minterm as Picasso96 numbers it (opcode =
  * BltBitMap minterm >> 4). As bytes, like zz_CopyBetween - every minterm is
- * bitwise, so 16- and 32-bit pixels come out the same. Only the minterms firmware
- * 2.8.1 computes as named: ONLYDST, INVERT, EOR, NEOR, checked with ropcheck
- * on a real ZZ9000 (A4000, 2026-10-23). Its NOR, NOTSRC, NAND, NOTONLYSRC,
- * NOTONLYDST and OR are wrong in gfx.h already, and ONLYSRC and AND, which
- * read right there, came out wrong on nearly every byte on the card - so all
- * of those stay on the CPU. EOR (6) is the one that matters: layers'
- * window-drag swap. */
+ * bitwise, so 16- and 32-bit pixels come out the same. On firmware that
+ * gets only four of them right (see zz_rop_probe) the others stay on the
+ * CPU. EOR (6) is the one that matters most: layers' window-drag swap. */
 static enum PrismResult zz_rop(struct PrismBoard *b,const struct PrismSurface *s,
     const struct PrismSurface *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt)
 {
     struct ZZPriv *p=b->priv;
     UBYTE op=(UBYTE)((mt>>4)&15);
-    if(!(op==2 || op==5 || op==6 || op==9) || s->bpp!=d->bpp ||
+    if(!p->ropAll) p->ropAll = zz_rop_probe(b) ? 1 : 2;
+    if(!(op==2 || op==5 || op==6 || op==9 || (p->ropAll==1 && op!=10)) || s->bpp!=d->bpp ||
         !zz_storage(b,s) || !zz_storage(b,d) || (ULONG)w*d->bpp>65535 ||
         ((ULONG)sx+w)*s->bpp>65535 || ((ULONG)dx+w)*d->bpp>65535)
         return PR_DECLINED;
     zz_CopyBetweenOp(b,s->offset+(ULONG)sy*s->pitch+(ULONG)sx*s->bpp,s->pitch,
         d->offset+(ULONG)dy*d->pitch+(ULONG)dx*d->bpp,d->pitch,(UWORD)(w*d->bpp),h,op);
-    zz_WaitBlit(b);
     GD8(p, GD_MINTERM, MINTERM_SRC);   /* the field stays as written: plain copies after */
     return PR_DONE;
 }
@@ -1406,7 +1443,6 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
         b->copyRect    = zz_CopyRect;
         b->copyBetween = zz_CopyBetween;
         b->expandRect  = zz_ExpandRect;
-        b->waitBlit    = zz_WaitBlit;
         b->drawLine    = zz_DrawLine;
         b->cursorImage = zz_CursorImage;
         b->cursorShow  = zz_CursorShow;

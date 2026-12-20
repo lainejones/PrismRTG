@@ -662,6 +662,10 @@ static void blit(struct Surf *s, WORD sx, WORD sy, struct Surf *d, WORD dx, WORD
         fill(d->p, dx, dy, dx + w - 1, dy + h - 1, (mt & 0xf0) ? 0xff : 0, mask, FALSE);
         return;
     }
+    /* "Destination" (0xA0) changes nothing. It took the general path: 93 ms
+     * for 391x115 pixels on the A4000's ZZ9000, both bitmaps read back. */
+    if ((mt & 0xf0) == 0xa0)
+        return;
 
     /* Other minterms between two bitmaps in the board's VRAM: the board's
      * rop. Layers swaps a dragged smart-refresh window with its backing
