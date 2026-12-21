@@ -53,7 +53,8 @@ log (off, on, or written at once for a machine that dies while starting),
 and a **Test** button that shows a mode for ten seconds and comes back by
 itself; also screen promotion, your own sizes, gamma, the software pointer,
 dragging, video on the board, Sleep, Mirror chipset and the update check
-(all described on this page).
+(all described on this page). [PrismPrefs, tab by tab](prismprefs.md) has a
+picture of each page and what every option does.
 
 ## Boot failsafe
 

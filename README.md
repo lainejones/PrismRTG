@@ -14,7 +14,7 @@ same day. It is free software under the GPL.
 
 **[Download](https://github.com/lainejones/PrismRTG/releases)** ·
 [Install](#install) · [Cards](docs/cards.md) · [Features](docs/features.md) ·
-[Known limits](docs/known-limits.md) · [Report a problem](#reporting-a-problem)
+[Settings](docs/prismprefs.md) · [Known limits](docs/known-limits.md) · [Report a problem](#reporting-a-problem)
 
 ## What you need
 
@@ -70,7 +70,8 @@ go where, and translations.
 
 * Workbench and programs at 8, 15, 16, 24 and 32 bits, as far as the card goes
 * CyberGraphX and Picasso96 programs run without either installed
-* PrismPrefs to choose modes and refresh rates, with a Test button
+* [PrismPrefs](docs/prismprefs.md) to choose modes and refresh rates, with a
+  Test button; every option explained, tab by tab
 * [Two cards at once](docs/features.md#two-boards-at-once), each with its own monitor
 * [Your own screen sizes](docs/features.md#your-own-sizes) and refresh rates
 * [Screen mode promotion](docs/features.md#screen-mode-promotion): PAL and NTSC
