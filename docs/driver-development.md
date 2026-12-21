@@ -436,14 +436,14 @@ in the file header.
    `tools/prismsetup.c` (`DETECT`, the installer's greeting and the
    `PrismCard` number) and `tools/prismprobe.c` (marks the board as
    drivable).
-4. Docs: a row in the README's board table and in `dist/ReadMe`'s board
-   list, and - for a board with quirks worth recording - `docs/<board>-hw.md`
+4. Docs: a row in the table in `docs/cards.md`, a line in the README's and in
+   `dist/ReadMe`'s board list, and - for a board with quirks worth recording - `docs/<board>-hw.md`
    in the style of `zz9000-hw.md` / `cirrus-picasso2-hw.md`.
 5. Test evidence: the ladder's outputs, and one line saying what it was
    tested on (board revision, firmware, CPU, emulator version or real
    machine).
-6. Credit: your name as you want it in the README's Credits, the
-   package ReadMe and the release notes.
+6. Credit: your name as you want it in the README's Credits
+   and `docs/credits.md`, the package ReadMe and the release notes.
 
 **How:** a pull request on [GitHub](https://github.com/lainejones/PrismRTG)
 (or on the Forgejo mirror) with those files, or the driver file plus the
@@ -463,10 +463,10 @@ checklist for drivers written here):
 - [ ] run the ladder in an emulator where one exists; on hardware where
       it is here (A2000 GBAPII++, A4000 ZZ9000)
 - [ ] `Makefile`, `mkpkg.sh`, `prismsetup.c`, `prismprobe.c`, the
-      installer's card list, README table, `dist/ReadMe`, this document's
+      installer's card list, README and `docs/cards.md` tables, `dist/ReadMe`, this document's
       "two kinds" if it is a new kind
 - [ ] version string in the driver's `$VER` is the release's
-- [ ] Credits in README, ReadMe, release notes; author kept on the commit
+- [ ] Credits in README, `docs/credits.md`, ReadMe, release notes; author kept on the commit
 - [ ] "emulation only" or "tested on <hardware> by <name>" in the table
 
 ## 13. Where the rest is

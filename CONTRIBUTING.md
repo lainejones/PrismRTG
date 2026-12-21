@@ -53,5 +53,5 @@ maintainers run through.
 ## Credit
 
 Everyone whose code, review or findings go into PrismRTG is named in the
-README's Credits section and in the release notes of the version it ships in.
+README's Credits section, in [docs/credits.md](docs/credits.md) and in the release notes of the version it ships in.
 Your commits keep your name as their author.

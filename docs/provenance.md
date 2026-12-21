@@ -49,7 +49,7 @@ core's RTL, its scaler and its MiSTer.card) and
 [s3-trio64-hw.md](s3-trio64-hw.md) (S3 Trio64 on a PCI bridge: WinUAE's
 PCem S3 emulation, mheyer32's p96drivers and the openpci.library
 documentation). The drivers were then
-written from those notes. The README's credits name every source.
+written from those notes. [credits.md](credits.md) names every source.
 
 ## Checking it
 
