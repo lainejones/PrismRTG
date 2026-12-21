@@ -13,7 +13,7 @@ under the GPL. It takes the place of Picasso96 on the Amiga it runs
 on. An optional P96 card-driver adapter can reuse existing `.card` libraries;
 the native drivers do not need them.
 
-![PrismPrefs on a PrismRTG Workbench (A4000, ZZ9000)](docs/a4000-prismprefs.png)
+![PrismPrefs on a PrismRTG Workbench (WinUAE, emulated Picasso II+, 800x600 16-bit)](docs/prismprefs.png)
 
 ## Supported cards
 
