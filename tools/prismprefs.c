@@ -436,7 +436,7 @@ static void set_size(struct Gui *g)
     g->prefs.custom[k][0] = w;
     g->prefs.custom[k][1] = h;
     refresh_list(g);
-    set_status(g, S(ID_SET_TEST_SHOWS_IT_NOW_PRISMD_OFFERS_IT_A, "Set. Test shows it now; PrismD offers it after a restart (if the board can)"));
+    set_status(g, S(ID_SET_TEST_SHOWS_IT_NOW_PRISMD_OFFERS_IT_A, "Set. Test shows it now; PrismD offers it after a restart (if it can)"));
 }
 
 /* ---- Check now: PrismUpdate, with the settings as they are in the window ---- */
@@ -537,7 +537,7 @@ static void running_status(struct Gui *g)
     s = (struct PrismSem *)FindSemaphore(PRISM_SEMNAME);
     g->boards = s && s->version >= 6 && s->numBoards > 1 ? 2 : 1;
     if (s && g->boards > 1)
-        snprintf(buf, sizeof(buf), S(ID_PRISMD_TWO_BOARDS_NEW_SETTINGS, "PrismD: %.18s + %.18s. New settings: restart it."),
+        snprintf(buf, sizeof(buf), S(ID_PRISMD_TWO_BOARDS_NEW_SETTINGS, "PrismD: %.16s + %.16s. New settings: restart it."),
                 s->boardName ? s->boardName : "?", s->board2Name ? s->board2Name : "?");
     else if (s)
         snprintf(buf, sizeof(buf), S(ID_PRISMD_MODES_NEW_SETTINGS, "PrismD: %.24s, %lu modes. New settings: restart it."),
@@ -676,6 +676,7 @@ static LONG test_mode(struct Gui *g, LONG i, BOOL ask)
 static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, 0, FPF_ROMFONT };
 
 #define WIN_MAXW 600
+#define STATUS_CHARS 70                  /* the longest status line, and what WIN_MAXW holds in topaz 8 */
 #define LIST_MIN 6
 #define LIST_MAX 14
 
@@ -806,6 +807,7 @@ static BOOL choose_font(struct Gui *g)
     /* the window opens under the screen's title bar; its own title bar is
      * in the screen's font whatever the gadgets use */
     WORD ah = s->Height - (s->BarHeight + 1) - (s->WBorTop + s->Font->ta_YSize + 1) - s->WBorBottom;
+    WORD w;
 
     g->ta = *s->Font;
     if (!(g->font = OpenFont(&g->ta))) {
@@ -823,6 +825,15 @@ static BOOL choose_font(struct Gui *g)
             return FALSE;
         SetFont(&g->mrp, g->font);
         make_layout(g);
+    }
+    /* room for the whole status line where the screen has it; the lists
+     * take the width the pages do not need */
+    w = 16 + 12 + STATUS_CHARS * l->fw;
+    if (w > aw)
+        w = aw;
+    if (w > l->w) {
+        l->listW += w - l->w;
+        l->w = w;
     }
     /* with topaz 8 every page fits a 640x200 screen; a still smaller one
      * gets the smallest page and WA_AutoAdjust */
@@ -1274,13 +1285,13 @@ static void event_loop(struct Gui *g)
                         g->prefs.secondLeft = code == SEC_SPAN_LEFT;
                     set_status(g, g->prefs.secondMon == SM_SCREEN ? S(ID_SECOND_BOARD_SHOWS_A_SCREEN_OF_ITS_OWN, "Second board: a screen of its own, PRISM2 (restart PrismD)")
                                   : g->prefs.secondMon == SM_MIRROR ? S(ID_SECOND_BOARD_SHOWS_A_COPY_OF_THE_FIRST, "Second board: a copy of the first one's picture (restart PrismD)")
-                                  : g->prefs.secondMon == SM_SPAN ? S(ID_SPAN_MODES_ONE_SCREEN_ACROSS_BOTH_MONITO, "Span modes: one screen across both monitors (restart PrismD, then pick one in ScreenMode)")
-                                  : S(ID_SECOND_BOARD_SHOWS_THE_AMIGA_S_VIDEO, "Second board: the Amiga's own video while nothing is on it (restart PrismD)"));
+                                  : g->prefs.secondMon == SM_SPAN ? S(ID_SPAN_MODES_ONE_SCREEN_ACROSS_BOTH_MONITO, "One screen across both monitors: restart PrismD, pick it in ScreenMode")
+                                  : S(ID_SECOND_BOARD_SHOWS_THE_AMIGA_S_VIDEO, "Second board: the Amiga's own video while it is free (restart PrismD)"));
                     break;
                 case GAD_GAMMA:
                     g->prefs.gamma = code < sizeof(gammaValues) ? gammaValues[code] : 10;
                     set_status(g, g->prefs.gamma == 10 ? S(ID_PALETTES_LOADED_AS_THEY_ARE, "Palettes loaded as they are")
-                                  : S(ID_256_COLOUR_SCREENS_PALETTES_THROUGH_THIS, "256-colour palettes, or a ZZ9000's whole picture, curved (restart PrismD)"));
+                                  : S(ID_256_COLOUR_SCREENS_PALETTES_THROUGH_THIS, "Gamma for 256 colours, on a ZZ9000 for all depths (restart PrismD)"));
                     break;
                 case GAD_POWER: {
                     LONG m = ((struct StringInfo *)gad->SpecialInfo)->LongInt;
