@@ -32,6 +32,7 @@
 #include <string.h>
 #include "prism.h"
 #include "prismint.h"
+#include "row16.h"
 #include "copyrow.h"
 
 extern struct ExecBase *SysBase;
@@ -157,27 +158,13 @@ struct ArrayCtx {
 
 #define rowbuf PRISM_ROWBUF        /* 4096 * 4 bytes, see prismint.h */
 
-/* One row of source pixels into a row of the bitmap's format. The source
- * is RGB bytes (red at s[ro], green at s[go], blue at s[bo], sb bytes a
- * pixel) or, with a table, one byte a pixel looked up as 0x00RRGGBB. One
- * loop per destination format, so that the format is a constant inside it:
- * with the format looked at for every pixel, CgxBenchmark's 320x240 ARGB
- * frames went to a 16-bit ZZ9000 screen at 9 a second on a 68060. */
-static void row_to_16(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo,
-                      const ULONG *tab, UWORD *w, WORD n)
-{
-    WORD x;
-#define L16(F) case F: \
-        if (tab) for (x = 0; x < n; x++) { ULONG c = tab[s[x]]; w[x] = rgb16(F, c >> 16, c >> 8, c); } \
-        else for (x = 0; x < n; x++, s += sb) w[x] = rgb16(F, s[ro], s[go], s[bo]); \
-        break;
-    switch (fmt) {
-    L16(PF_RGB565BE) L16(PF_RGB565LE) L16(PF_BGR565LE)
-    L16(PF_RGB555BE) L16(PF_RGB555LE) L16(PF_BGR555LE)
-    }
-#undef L16
-}
-
+/* One row of source pixels into a row of the bitmap's format: row_to_16 in
+ * row16.h and row_to_deep here. The source is RGB bytes (red at s[ro], green
+ * at s[go], blue at s[bo], sb bytes a pixel) or, with a table, one byte a
+ * pixel looked up as 0x00RRGGBB. One loop per destination format, so that the
+ * format is a constant inside it: with the format looked at for every pixel,
+ * CgxBenchmark's 320x240 ARGB frames went to a 16-bit ZZ9000 screen at 9 a
+ * second on a 68060. */
 static void row_to_deep(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo,
                         const ULONG *tab, UBYTE *d, WORD n)
 {
@@ -282,11 +269,13 @@ static void row_rgb(struct PBitMap *p, const UBYTE *vram, ULONG *out, WORD n)
         else           memset(out, 0, (ULONG)n * 4);
         return;
     }
+    if (b == 2) {
+        row_from_16(p->fmt, raw, out, n);
+        return;
+    }
 #define RG(F, B) case F: for (x = 0; x < n; x++) out[x] = pf_get(F, raw + x * B); return;
     switch (p->fmt) {
     RG(PF_RGB24, 3) RG(PF_BGR24, 3) RG(PF_ARGB32, 4) RG(PF_BGRA32, 4) RG(PF_RGBA32, 4)
-    RG(PF_RGB565BE, 2) RG(PF_RGB565LE, 2) RG(PF_BGR565LE, 2)
-    RG(PF_RGB555BE, 2) RG(PF_RGB555LE, 2) RG(PF_BGR555LE, 2)
     }
 #undef RG
     for (x = 0; x < n; x++) out[x] = pf_get(p->fmt, raw + x * b);

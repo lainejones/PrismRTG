@@ -88,7 +88,7 @@ PRISMD_SRC = src/prismd.c src/prefs.c src/bitmap.c src/present.c src/render.c sr
              src/selftest.c src/pointer.c $(O)/cgx.o src/cgxvideo.c src/p96.c src/stubs.S src/p2c.S \
              src/boardops.c src/driver_loader.c src/arexx.c src/area.c
 # cgx.c alone without bit-field instructions: gcc picks BFEXTU on memory for the pixel
-# format conversions, slow on a 68060 (RGB to 565: 115 us a row of 200, 59 without).
+# format conversions, slow on a 68060 (RGB to 565 before row16.h: 115 us a row of 200, 59 without).
 # Not the whole build: the 68030's lines lose 2% without them.
 $(O)/cgx.o: src/cgx.c $(wildcard src/*.h) Makefile
 	$(call say,CC      $@)
