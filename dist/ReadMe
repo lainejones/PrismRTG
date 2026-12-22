@@ -58,8 +58,10 @@ New in 1.5 beta 10
   They keep their colour now.
   ZZ9000: drawing calls have less to wait for, and more kinds of copy are
   done by the card. How many depends on the firmware.
-  InvertPixelArray is done by the card at 8, 16 and 24 bits, and the
-  pixel format conversions are faster.
+  InvertPixelArray is done by the card at 8, 16 and 24 bits.
+  Pixel format conversions (WritePixelArray) to 16-bit screens are
+  faster on a 68060. On a 68030 they are about 20% slower than in
+  beta 9.
   PrismPrefs: the status line shows the whole message.
 
 New in 1.5 beta 9
