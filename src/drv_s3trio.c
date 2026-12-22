@@ -7,9 +7,10 @@
  * board with a Trio64 (section 10).
  *
  * It has run on WinUAE's Prometheus bridge with its "Trio64 [PCI]" and
- * "Virge [PCI]" (86C325) cards, and on one real card, a 4 MB ViRGE/DX
- * (86C375) on a Firebird bridge (§9.5). The /GX differences are written
- * from the X.org driver alone.
+ * "Virge [PCI]" (86C325) cards, on Amiberry's CyberVision 64, and on two
+ * real cards: a 4 MB ViRGE/DX (86C375) on a Firebird bridge (§9.5) and a
+ * CyberVision 64 in an A4000/040. The /GX differences are written from
+ * the X.org driver alone.
  *
  * Written from docs/s3-trio64-hw.md (section numbers below refer to it).
  *
@@ -111,8 +112,9 @@ static struct Library *OpenPciBase;
 #define SETUP_VSE  0x46e8           /* wake up a non-PCI Trio64           */
 #define ADVFUNC    0x4ae8           /* enhanced functions on/off (§3.6)   */
 
-/* the drawing engine's ports (§8): 16-bit registers, written a byte at a
- * time, low byte first, so the bridge's byte order does not matter */
+/* the drawing engine's ports (§8): 16-bit registers. A CyberVision 64
+ * takes 16-bit accesses; behind a PCI bridge they go a byte at a time,
+ * low byte first, so the bridge's byte order does not matter. */
 #define GE_CUR_Y   0x82e8
 #define GE_CUR_X   0x86e8
 #define GE_DEST_Y  0x8ae8
@@ -121,9 +123,10 @@ static struct Library *OpenPciBase;
 #define GE_DIASTP  0x8ee8           /* and diagonal step (= GE_DEST_X)    */
 #define GE_ERR     0x92e8           /* and error term                     */
 #define GE_MAJ_CNT 0x96e8           /* width - 1, a line's length         */
-#define GE_STAT    0x9ae8           /* read: +1 bit 1 = busy; bit 0 = the
-                                       FIFO has no 8 free entries         */
+#define GE_STAT    0x9ae8           /* read: GS_BUSY, GS_FULL             */
 #define GE_CMD     0x9ae8           /* write: starts on the high byte     */
+#define GS_BUSY    0x0200           /* the engine is drawing              */
+#define GS_FULL    0x0001           /* the FIFO has no 8 free entries     */
 #define GE_BKGD    0xa2e8           /* background colour                  */
 #define GE_FRGD    0xa6e8           /* foreground colour                  */
 #define GE_WRTMASK 0xaae8
@@ -242,6 +245,7 @@ struct S3Priv {
     volatile UBYTE *mmio;     /* ViRGE: the memory-mapped registers, or NULL
                                  when the bridge does not reach them       */
     volatile UBYTE *cv64;     /* CyberVision 64 control register, or NULL  */
+    BOOL   wordIO;            /* engine registers take 16-bit accesses     */
     char   name[40];
 };
 static struct S3Priv s3priv;
@@ -867,21 +871,46 @@ static BOOL s3_SetMode(struct PrismBoard *b, struct PrismMode *m)
  * coordinates reach; everything else is declined and drawn on the CPU.
  * Every operation returns with the engine idle.
  */
+/* A CyberVision 64 passes a 16-bit access to the chip with its value as
+ * it is (the Linux and NetBSD drivers drive the engine that way). */
 static inline void ge_w(struct PrismBoard *b, UWORD port, UWORD v)
 {
-    outb(b, port, v & 0xff);
-    outb(b, port + 1, v >> 8);
+    if (((struct S3Priv *)b->priv)->wordIO)
+        *(volatile UWORD *)(b->regs + port) = v;
+    else {
+        outb(b, port, v & 0xff);
+        outb(b, port + 1, v >> 8);
+    }
 }
 
-/* FALSE: the engine never came back - PrismD stops using it */
-static BOOL ge_idle(struct PrismBoard *b)
+static inline UWORD ge_stat(struct PrismBoard *b)
+{
+    if (((struct S3Priv *)b->priv)->wordIO)
+        return *(volatile UWORD *)(b->regs + GE_STAT);
+    return inb(b, GE_STAT) | (UWORD)inb(b, GE_STAT + 1) << 8;
+}
+
+/* Wait until the status has none of the bits in `mask`. FALSE: it never
+ * happened - PrismD stops using the engine. */
+static BOOL ge_wait(struct PrismBoard *b, UWORD mask)
 {
     ULONG n;
     for (n = 0; n < 2000000; n++)
-        if (!(inb(b, GE_STAT + 1) & 0x02))
+        if (!(ge_stat(b) & mask))
             return TRUE;
     b->flags |= PBF_ACCEL_BROKEN;
     return FALSE;
+}
+
+static BOOL ge_idle(struct PrismBoard *b)
+{
+    return ge_wait(b, GS_BUSY);
+}
+
+/* room for 8 more register writes in the command FIFO */
+static BOOL ge_room(struct PrismBoard *b)
+{
+    return ge_wait(b, GS_FULL);
 }
 
 /* Not once the engine is given up on: on a bridge that does not pass its
@@ -900,13 +929,12 @@ static void s3_WaitBlit(struct PrismBoard *b)
 static void ge_colour(struct PrismBoard *b, UWORD port, UBYTE bpp, ULONG c)
 {
     if (bpp == 4) {
-        outb(b, port, c >> 24);          outb(b, port + 1, (c >> 16) & 0xff);
-        outb(b, port, (c >> 8) & 0xff);  outb(b, port + 1, c & 0xff);
-    } else if (bpp == 2) {
-        outb(b, port, (c >> 8) & 0xff);  outb(b, port + 1, c & 0xff);
-    } else {
-        outb(b, port, c & 0xff);         outb(b, port + 1, 0);
-    }
+        ge_w(b, port, (c >> 24) | ((c >> 8) & 0xff00));
+        ge_w(b, port, ((c >> 8) & 0xff) | ((c & 0xff) << 8));
+    } else if (bpp == 2)
+        ge_w(b, port, ((c >> 8) & 0xff) | ((c & 0xff) << 8));
+    else
+        ge_w(b, port, c & 0xff);
 }
 
 /* Point the engine at bitmaps of this row length and pixel size. FALSE:
@@ -938,6 +966,8 @@ static BOOL ge_format(struct PrismBoard *b, ULONG pitch, UBYTE bpp)
     ge_w(b, GE_MULTI, GM_SCIS_L);
     ge_w(b, GE_MULTI, GM_SCIS_B | GE_MAX);
     ge_w(b, GE_MULTI, GM_SCIS_R | GE_MAX);
+    if (!ge_room(b))
+        return FALSE;
     ge_colour(b, GE_WRTMASK, bpp, 0xffffffff);
     p->gePitch = pitch;
     p->geBpp = bpp;
@@ -988,6 +1018,8 @@ static enum PrismResult s3_fill(struct PrismBoard *b, const struct PrismSurface 
     if (d->bpp == 4)
         ge_w(b, GE_MULTI, GM_MISC);
     ge_colour(b, GE_FRGD, d->bpp, colour);
+    if (!ge_room(b))
+        return PR_DECLINED;
     ge_w(b, GE_CUR_X, ox);
     ge_w(b, GE_CUR_Y, oy);
     ge_w(b, GE_MAJ_CNT, w - 1);
@@ -1020,6 +1052,8 @@ static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface 
         soy += h - 1;  doy += h - 1;
     }
     ge_mix(b, p, MIX_VRAM);
+    if (!ge_room(b))
+        return PR_DECLINED;
     ge_w(b, GE_CUR_X, sox);
     ge_w(b, GE_CUR_Y, soy);
     ge_w(b, GE_DEST_X, dox);
@@ -1062,6 +1096,8 @@ static enum PrismResult s3_line(struct PrismBoard *b, const struct PrismSurface 
     if (d->bpp == 4)
         ge_w(b, GE_MULTI, GM_MISC);
     ge_colour(b, GE_FRGD, d->bpp, c);
+    if (!ge_room(b))
+        return PR_DECLINED;
     ge_w(b, GE_CUR_X, ox);
     ge_w(b, GE_CUR_Y, oy);
     /* 14-bit two's complement; l is at most 4095, so 2S - 2L fits */
@@ -1099,10 +1135,14 @@ static enum PrismResult s3_expand(struct PrismBoard *b, const struct PrismSurfac
         ge_w(b, GE_MULTI, GM_MISC);
     ge_colour(b, GE_FRGD, d->bpp, fg);
     if (!transparent) {
+        if (!ge_room(b))
+            return PR_DECLINED;
         if (d->bpp == 4)
             ge_w(b, GE_MULTI, GM_MISC);
         ge_colour(b, GE_BKGD, d->bpp, bg);
     }
+    if (!ge_room(b))
+        return PR_DECLINED;
     ge_w(b, GE_MULTI, GM_PIXCNTL | PIX_MONO);
     ge_w(b, GE_CUR_X, ox);
     ge_w(b, GE_CUR_Y, oy);
@@ -1113,14 +1153,8 @@ static enum PrismResult s3_expand(struct PrismBoard *b, const struct PrismSurfac
      * sure of before every 8 bytes */
     for (r = 0, n = 0; r < h; r++, src += mod)
         for (k = 0; k < rb; k++) {
-            if (!(n++ & 7)) {
-                ULONG t = 0;
-                while (inb(b, GE_STAT) & 0x01)
-                    if (++t >= 2000000) {
-                        b->flags |= PBF_ACCEL_BROKEN;
-                        return PR_FAILED;
-                    }
-            }
+            if (!(n++ & 7) && !ge_room(b))
+                return PR_FAILED;
             outb(b, GE_PIX, src[k]);
         }
     if (!ge_idle(b))
@@ -1513,6 +1547,7 @@ static BOOL s3_init(struct PrismBoard *b, const struct S3Chip *chip, ULONG memSi
     p->gePitch   = 0;
     p->chip      = chip->chip;
     p->streams   = FALSE;
+    p->wordIO    = p->cv64 != NULL;
     /* a ViRGE's registers are 16 MB into its BAR: only when the bridge
      * maps that much of it */
     p->mmio      = p->chip != CHIP_TRIO64 && memSize >= V_MMIO_END ? b->vram + V_MMIO_OFFSET : NULL;
