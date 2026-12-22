@@ -38,12 +38,14 @@ one of these files, the test needs a matching stub.
 | `render_replay.c` | `render.c` fill/line/template/blit: CPU replay after a failed or retried hardware op, read-modify-write guards |
 | `damage.c` | `changed_span` (shadow damage spans) |
 | `row16.c` | `row16.h`: rows of RGB, RGBA, ARGB, grey and colour-table pixels to every 15/16-bit format, against `rgb16`, at odd and even addresses; every 15/16-bit pixel back to RGB, against `rgb32` |
+| `div.c` | `div.h`: the divisions by a constant without a 64-bit product, against the plain ones |
 | `shadow_upload.c` | `bitmap.c` shadow uploads racing a writer, partial-write failure, readback, eviction to fast RAM and back, low memory |
 | `friend_bitmaps.c` | `bitmap.c` `AllocBitMap` with a Prism friend: shallower than the friend (Viaduct's 1-plane font) goes to graphics.library as a standard planar bitmap; the friend's depth, deeper, or `BMF_MINPLANES` is chunky in the friend's format |
 | `pointer_mode.c` | `pointer.c`: hardware cursor used or dropped per mode |
 | `swpointer_move.c` | `pointer.c`: the software pointer moving in the shown bitmap - never a picture without the whole pointer, background right after every move (overlapping, far, at an edge) |
 | `presentation.c` | `present.c` + `pointer.c`: no composition for the pointer alone, PIP/dragging composition, shadow-mode in-place scanout, split screens, the cursor on a span screen, damage-only writes, allocation/upload failure keeps the hardware sprite, software sprite with save-under, CLUT remapping |
 | `driver_module.c` | Driver module request: ABI, size, board layout and ops ABI mismatches are rejected |
+| `check060.sh` + `check060.py` | PrismD and the board drivers hold no instruction a 68060 only has through 68060.library (64-bit MULU.L and the like, which gcc makes of divisions by constants): PrismD can start before that library. Needs a finished build in `out/` |
 | `stack_audit.sh` + `stack_audit.py` | PrismD's patches run on the calling program's stack: compiles PrismD and the drivers to assembly with `-fstack-usage`, follows every call (render callbacks charged to the function that hands them to `clip_rp`, register calls into the drivers' installed hooks), and fails if any patch's deepest chain plus the stub's frame exceeds 1,536 bytes (`STACK_BUDGET`). Extra edges the assembly cannot show go in `stack_indirect.txt` |
 | `p96_adapter.c` (`p96-adapter.sh`) | `drv_p96.c` through the real 68k register ABI: fills, overlapping blits, templates, mode setup order, card memory pool and aperture, banked memory, planar probe, what selects shadow mode (a card's own allocator does, its soft sprite doesn't) |
 

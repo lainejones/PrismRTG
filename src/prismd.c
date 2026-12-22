@@ -369,7 +369,7 @@ static struct ModeRec *mode_by_handle(APTR h)
     for (c = 0; c < ncards; c++) {
         ULONG d = (ULONG)h - (ULONG)cst[c].modes;
         if ((ULONG)h >= (ULONG)cst[c].modes && d < cst[c].nmodes * sizeof(struct ModeRec) &&
-            !(d % sizeof(struct ModeRec)))
+            !umod(d, sizeof(struct ModeRec)))
             return (struct ModeRec *)h;
     }
     return NULL;
@@ -2704,7 +2704,7 @@ LONG h_ObtainBestPenA(struct Regs *r)
 
 static void test_hue(int h, UBYTE *r, UBYTE *g, UBYTE *b)
 {
-    int s = (h % 43) * 6, seg = h / 43;
+    int s = umod(h, 43) * 6, seg = udiv(h, 43);
     UBYTE up = s > 255 ? 255 : s, dn = 255 - up;
     switch (seg) {
     case 0:  *r = 255; *g = up;  *b = 0;   break;
@@ -2742,7 +2742,7 @@ static void test_row(struct PBitMap *p, UBYTE *buf, int kind)
         } else if (kind == 1) {
             int v = (int)((ULONG)x * 16 / w) * 17;
             r = g = b = v;
-            idx = 130 + v * 125 / 255;
+            idx = 130 + div255(v * 125);
         } else if (kind == 2 || kind == 3) {
             if (((x >> 4) & 1) == (kind == 2)) { r = g = b = 255; idx = 1; }
         }
@@ -2814,8 +2814,8 @@ static LONG test_begin_on(UBYTE card, ULONG width, ULONG height, ULONG bits, ULO
         int k;
         if (y == 0 || y == height - 1)   k = 5;
         else if (y >= height - 28)       k = 4;          /* room for the label */
-        else if (y < height * 2 / 5)     k = 0;
-        else if (y < height * 3 / 5)     k = 1;
+        else if (y < udiv(height * 2, 5))     k = 0;
+        else if (y < udiv(height * 3, 5))     k = 1;
         else                             k = 2 + ((y >> 4) & 1);
         if (k != kind)
             test_row(p, buf, kind = k);
@@ -2849,7 +2849,7 @@ static LONG test_begin_on(UBYTE card, ULONG width, ULONG height, ULONG bits, ULO
                      &cs->testPal[(2 + i) * 3 + 2]);
         for (i = 0; i < 126; i++)
             cs->testPal[(130 + i) * 3] = cs->testPal[(130 + i) * 3 + 1] = cs->testPal[(130 + i) * 3 + 2] =
-                i * 255 / 125;
+                udiv(i * 255, 125);
         board_palette(c, 0, 256, cs->testPal);
     }
     if (!cs->rtgOn) {
@@ -3839,7 +3839,7 @@ static void edge_tick(void)
         memset(&ie, 0, sizeof(ie));
         pp.iepp_Screen = target;
         pp.iepp_Position.X = atLeft ? 0 : target->Width - 1;
-        pp.iepp_Position.Y = (WORD)((ULONG)edgeYFrac * (target->Height - 1) / 65535UL);
+        pp.iepp_Position.Y = (WORD)(udiv((ULONG)edgeYFrac * (target->Height - 1), 65535));
         ie.ie_Class = IECLASS_NEWPOINTERPOS;
         ie.ie_SubClass = IESUBCLASS_PIXEL;
         ie.ie_EventAddress = (APTR)&pp;
@@ -4035,7 +4035,7 @@ static void power_tick(void)
         }
         return;
     }
-    if (dark || !prefs.powerSave || !idleReq || ++powerPoll % 50)
+    if (dark || !prefs.powerSave || !idleReq || umod(++powerPoll, 50))
         return;
     CurrentTime(&secs, &micros);
     if (!idleSecs || secs < idleSecs)        /* the first look, or the clock was set back */
@@ -4310,7 +4310,7 @@ int main(void)
                 LONG secs;
                 DateStamp(&now);
                 secs = ((now.ds_Days - ds0.ds_Days) * 1440 + now.ds_Minute - ds0.ds_Minute) * 60 +
-                       (now.ds_Tick - ds0.ds_Tick) / TICKS_PER_SECOND;
+                       sdiv(now.ds_Tick - ds0.ds_Tick, TICKS_PER_SECOND);
                 if (secs >= PRISM_SETTLE_SECS || secs < 0) {   /* < 0: the clock was set back */
                     settled = TRUE;
                     boot_flag_delete(bootFlag);
@@ -4358,7 +4358,7 @@ int main(void)
             mon2_tick();                  /* SECONDMONITOR=MIRROR */
             edge_tick();                  /* the pointer pushed over to the other monitor */
             arexx_tick();                 /* the PRISM port */
-            if (prefs.log || ++tick % 25 == 0)
+            if (prefs.log || umod(++tick, 25) == 0)
                 dbg_flush();
         }
         SetSignal(0, SIGBREAKF_CTRL_C);

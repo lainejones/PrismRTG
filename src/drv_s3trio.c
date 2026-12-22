@@ -43,6 +43,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "boardops.h"
+#include "div.h"
 #ifdef PRISM_DRIVER_MODULE
 #include "driver_module.h"
 #endif
@@ -471,7 +472,7 @@ static void s3_clock(ULONG khz, ULONG vcoMin, ULONG vcoMax, UBYTE *sr12, UBYTE *
         if (vco < vcoMin || vco > vcoMax)
             continue;
         for (n = 1; n <= 31; n++) {
-            ULONG mm = (vco * (n + 2) + XTAL_KHZ / 2) / XTAL_KHZ;   /* M + 2 */
+            ULONG mm = udiv(vco * (n + 2) + XTAL_KHZ / 2, XTAL_KHZ);   /* M + 2 */
             ULONG f, err;
             if (mm < 3 || mm > 129)
                 continue;
@@ -505,12 +506,12 @@ static const struct S3Timing *s3_gtf(const struct PrismMode *m, struct S3Timing 
     if (vsbp < 4)
         vsbp = 4;
     vtotal = h + 1 + vsbp;
-    duty10 = 300 - (3 * hperiod) / 1000;                     /* blanking share, tenths of a percent */
+    duty10 = 300 - udiv(3 * hperiod, 1000);                     /* blanking share, tenths of a percent */
     if (duty10 < 100)
         duty10 = 100;
     hblank = (w * duty10 / (1000 - duty10) + 8) / 16 * 16;
     htotal = w + hblank;
-    hsync = ((htotal * 8 / 100) + 4) / 8 * 8;
+    hsync = (udiv(htotal * 8, 100) + 4) / 8 * 8;
     if (hblank / 2 < hsync + 8)          /* small modes: no room for the sync in the blanking */
         return NULL;
     hfront = hblank / 2 - hsync;

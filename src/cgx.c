@@ -34,6 +34,7 @@
 #include "prismint.h"
 #include "row16.h"
 #include "copyrow.h"
+#include "div.h"
 
 extern struct ExecBase *SysBase;
 extern struct Library *UtilityBase;
@@ -971,15 +972,33 @@ static void px_put(struct PBitMap *p, ULONG c, UBYTE *d)
         d[ai] = a;
 }
 
-/* c over d with alpha a (0-255) */
+/* One channel of blend(): old + (ULONG)((new - old) * alpha) / 255. A negative
+ * product counts as itself + 2^32, and 2^32 is 255 * 0x1010101 + 1, so its
+ * quotient is 0x1010101 + (product + 1) / 255 rounded down; 256 * 255 more
+ * makes that dividend positive (tests/div.c). */
+#define BLEND1(out, new, old) do { \
+        LONG p = (LONG)(WORD)((new) - (old)) * alpha; \
+        (out) = (old); \
+        if (p < 0) { p += 256 * 255 + 1; (out) += wrap; } \
+        (out) += ((ULONG)(UWORD)p * k) >> shift; \
+    } while (0)
+
+/* c over d with alpha a (0-255). MULU.W with its constants in registers: per
+ * pixel 11.1 us on an A2000's 68030 and 2.4 on an A4000's 68060; / 255 written out
+ * took 12.5 and, as a 64-bit MULU.L the 68060 traps on, 26. */
 static ULONG blend(ULONG d, ULONG c, ULONG a)
 {
     ULONG r, g, b, dr = (d >> 16) & 255, dg = (d >> 8) & 255, db = d & 255;
+    ULONG shift = 23, wrap = 0x1010101UL - 256;
+    UWORD k = 0x8081;                    /* x * k >> 23 is x / 255 */
+    WORD alpha = a;
     if (a >= 255) return c & 0xffffff;
     if (!a) return d;
-    r = dr + ((((c >> 16) & 255) - (LONG)dr) * (LONG)a) / 255;
-    g = dg + ((((c >> 8) & 255) - (LONG)dg) * (LONG)a) / 255;
-    b = db + (((c & 255) - (LONG)db) * (LONG)a) / 255;
+    __asm("" : "+d"(k), "+d"(shift), "+d"(alpha));
+    __asm("" : "+r"(wrap));
+    BLEND1(r, (c >> 16) & 255, dr);
+    BLEND1(g, (c >> 8) & 255, dg);
+    BLEND1(b, c & 255, db);
     return (r << 16) | (g << 8) | b;
 }
 
@@ -1004,7 +1023,7 @@ static void alpha_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                          (LONG)(a->sx + (bx0 - ox - a->dx)) * sb;
         UBYTE *d = p->pix + (ULONG)y * p->bpr + bx0 * p->bpp;
         for (x = bx0; x <= bx1; x++, s += sb, d += p->bpp) {
-            ULONG al = (ULONG)s[0] * a->ga / 255;
+            ULONG al = div255(s[0] * (UBYTE)a->ga);
             ULONG c = a->tmpl ? a->colour : ((ULONG)s[1] << 16) | ((ULONG)s[2] << 8) | s[3];
             if (al)
                 px_put(p, blend(px_get(p, d), c, al), d);
@@ -1179,7 +1198,7 @@ static void proc_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     if (c->op == POP_BLUR) {
         /* a box blur over this visible piece, rows then columns, radius 1-8
          * from the value (0-255) */
-        WORD n = bx1 - bx0 + 1, m = by1 - by0 + 1, r = 1 + clamp8(c->value) * 7 / 255, i;
+        WORD n = bx1 - bx0 + 1, m = by1 - by0 + 1, r = 1 + div255(clamp8(c->value) * 7), i;
         ULONG *buf = AllocVec((ULONG)n * m * sizeof(ULONG), MEMF_ANY), *line;
         if (!buf)
             return;

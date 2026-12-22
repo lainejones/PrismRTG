@@ -28,7 +28,7 @@ run() {
 }
 
 # ---- unit fixtures (vamos) ------------------------------------------
-for name in boardops cirrus_limits zz_surfaces zz9000_modes zz9000_xacp z3660_modes z3660_switch z3660_blit minimig_modes minimig_blit uaegfx_driver render_replay damage row16 shadow_upload friend_bitmaps \
+for name in boardops cirrus_limits zz_surfaces zz9000_modes zz9000_xacp z3660_modes z3660_switch z3660_blit minimig_modes minimig_blit uaegfx_driver render_replay damage row16 div shadow_upload friend_bitmaps \
             pointer_mode swpointer_move presentation driver_module card_pair; do
     extra=
     if [ "$name" = render_replay ]; then extra=src/p2c.S; fi
@@ -39,6 +39,8 @@ done
 sh tests/p96-adapter.sh
 # the patches run on the calling program's stack: every chain under budget
 sh tests/stack_audit.sh
+# nothing a 68060 needs 68060.library for (PrismD can start before it)
+sh tests/check060.sh
 
 # ---- guest exercisers (build only) ----------------------------------
 # Dedicated-boot tools use the same shared RTG implementation as PrismD.

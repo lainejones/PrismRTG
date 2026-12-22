@@ -27,6 +27,7 @@
 #include "p96sdk/boardinfo.h"
 #pragma pack(pop)
 #include "prismboard.h"
+#include "div.h"
 #include "cardcall.h"
 
 /* amiga-gcc 13 can put an indirect tail-call target in a0, overwriting
@@ -416,8 +417,8 @@ static BOOL mode_info(struct P96Priv *p, struct PrismMode *m, struct ModeInfo *m
         mi->VerSyncStart = t->vs - t->h; mi->VerSyncSize = t->ve - t->vs;
         mi->Flags = t->flags; mi->PixelClock = t->clock;
         if (bi->ResolvePixelClock(bi, mi, t->clock, rgbformat[m->format]) < 0 ||
-            mi->PixelClock < t->clock - t->clock / 20 ||
-            mi->PixelClock > t->clock + t->clock / 20)
+            mi->PixelClock < t->clock - udiv(t->clock, 20) ||
+            mi->PixelClock > t->clock + udiv(t->clock, 20))
             return FALSE;
     }
     if ((bi->MaxHorResolution[type] && mi->Width > bi->MaxHorResolution[type]) ||

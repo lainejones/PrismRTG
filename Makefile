@@ -15,8 +15,8 @@
 #
 # ./build.sh runs "make" (in parallel) and is kept for scripts and CI.
 #
-# Targets 68020+ (A2000 = 68030, A4000 = 68060); -m68020-60 avoids 64-bit
-# mul/div instructions the 060 traps on.
+# Targets 68020+ (A2000 = 68030, A4000 = 68060). -m68020-60 does NOT keep gcc from the 64-bit
+# mul/div instructions a 68060 lacks: divide by a constant with src/div.h, tests/check060.sh checks.
 #
 # Strip at LINK time with -s. NEVER m68k-amigaos-strip: it corrupts the hunk
 # reloc table on this toolchain.
@@ -141,6 +141,7 @@ TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmr
         texttest cliptest filltest
 $(foreach t,$(TOOLS),$(eval $(call prog,$(t),tools/$(t).c)))
 $(eval $(call prog,cgxbench,tools/cgxbench.c,,-lm))
+$(eval $(call prog,alphabench,tools/alphabench.c,,-lm))
 $(eval $(call prog,muitime,tools/muitime.c,,-lm))
 $(eval $(call prog,vlayertest,tools/vlayertest.c tools/cgxvideo_stubs.S))
 $(eval $(call prog,scrmove,tools/dragcheck.c,-DSCRMOVE))

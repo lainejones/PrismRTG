@@ -58,6 +58,7 @@
 #define PRISM_PREFS_H
 
 #include <exec/types.h>
+#include "div.h"
 
 #define PREFS_ENV     "ENV:Prism.prefs"
 #define PREFS_ENVARC  "ENVARC:Prism.prefs"
@@ -81,8 +82,8 @@ extern const UBYTE prefs_rates[PREFS_NRATES];    /* 0 = driver's default   */
 
 /* slot i: size i % PREFS_NSIZES, depth i / PREFS_NSIZES. The low ModeID
  * bits are depth << 8 | size (8-bit modes keep the IDs they always had). */
-#define PREFS_SIZE(i)   ((i) % PREFS_NSIZES)
-#define PREFS_DEPTH(i)  ((i) / PREFS_NSIZES)
+#define PREFS_SIZE(i)   ((int)umod(i, PREFS_NSIZES))
+#define PREFS_DEPTH(i)  ((int)udiv(i, PREFS_NSIZES))
 #define PREFS_IDLOW(i)  ((ULONG)PREFS_DEPTH(i) << 8 | PREFS_SIZE(i))
 
 enum { PB_AUTO, PB_PICASSO2, PB_ZZ9000, PB_P96, PB_UAEGFX, PB_OTHER, PB_COUNT };

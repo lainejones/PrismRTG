@@ -5,6 +5,7 @@
 #define PRISM_COMPOSITE_H
 #include <string.h>
 #include "yuv.h"
+#include "div.h"
 /* Presentation works on a private scanout image, never application pixels. */
 static inline ULONG composite_rgb(const struct PBitMap *p, const UBYTE *pixel)
 {
@@ -21,7 +22,7 @@ static ULONG compositeCacheGen;
 static inline UBYTE composite_pen(const struct PBitMap *p,ULONG rgb)
 {
     UWORD key;
-    if (!p->rgbTab) return (((rgb>>16)&255)*3+((rgb>>8)&255)*4+(rgb&255)*2)/9;
+    if (!p->rgbTab) return grey9(rgb);
     if (compositeCacheTab!=p->rgbTab || compositeCacheGen!=paletteGen) {
         memset(compositeCache,0xff,sizeof(compositeCache));
         compositeCacheTab=p->rgbTab;compositeCacheGen=paletteGen;

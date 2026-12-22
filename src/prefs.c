@@ -291,7 +291,7 @@ BOOL prefs_load(struct PrismPrefs *p, const char *path)
             /* "1.4" or "14": tenths */
             unsigned a = 0, b = 0;
             int got = sscanf(v, "%u.%u", &a, &b);
-            unsigned g = got == 2 ? a * 10 + (b % 10) : a >= 5 ? a : a * 10;
+            unsigned g = got == 2 ? a * 10 + umod(b, 10) : a >= 5 ? a : a * 10;
             if (g >= 5 && g <= 25)
                 p->gamma = g;
         } else if (same(line, "SECONDMONITOR")) {

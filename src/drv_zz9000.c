@@ -23,6 +23,7 @@
 #include <proto/exec.h>
 #include <proto/expansion.h>
 #include "boardops.h"
+#include "div.h"
 
 extern struct ExpansionBase *ExpansionBase;
 
@@ -918,7 +919,7 @@ static ULONG zz_resolve_clock(ULONG requested, struct ZZCustom *t)
                 }
             }
         }
-    if (!best_hz || best_error > requested / 200)
+    if (!best_hz || best_error > udiv(requested, 200))
         return 0;
     t->mul = best_mul;
     t->div = best_div;
@@ -949,11 +950,11 @@ static BOOL zz_gtf(ULONG w, ULONG h, ULONG hz, struct ZZCustom *t)
     vsbp = (550000UL + hperiod / 2) / hperiod;               /* sync + back porch, lines */
     if (vsbp < 4)
         vsbp = 4;
-    duty10 = (3 * hperiod) / 1000;                           /* M' * hperiod, tenths */
+    duty10 = udiv(3 * hperiod, 1000);                           /* M' * hperiod, tenths */
     duty10 = duty10 < 100 ? 300 - duty10 : 200;              /* blanking, at least 20% */
     hblank = (w * duty10 / (1000 - duty10) + 8) / 16 * 16;
     htotal = w + hblank;
-    hsync = ((htotal * 8 / 100) + 4) / 8 * 8;
+    hsync = (udiv(htotal * 8, 100) + 4) / 8 * 8;
     if (hblank / 2 < hsync + 8)          /* no room for the sync in the blanking */
         return FALSE;
     hfront = hblank / 2 - hsync;
@@ -979,8 +980,8 @@ static BOOL zz_cvt_rb(ULONG w, ULONG h, ULONG hz, struct ZZCustom *t)
     hperiod = (1000000000UL / hz - 460000UL) / h;
     if (!hperiod)
         return FALSE;
-    vsync = h * 4 / 3 == w ? 4 : h * 16 / 9 == w ? 5 : h * 16 / 10 == w ? 6 :
-            h * 5 / 4 == w || h * 15 / 9 == w ? 7 : 10;
+    vsync = udiv(h * 4, 3) == w ? 4 : udiv(h * 16, 9) == w ? 5 : udiv(h * 16, 10) == w ? 6 :
+            h * 5 / 4 == w || udiv(h * 15, 9) == w ? 7 : 10;
     vbi = 460000UL / hperiod + 1;
     if (vbi < 3 + vsync + 6)
         vbi = 3 + vsync + 6;

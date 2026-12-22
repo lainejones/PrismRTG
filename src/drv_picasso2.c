@@ -25,6 +25,7 @@
 #include <proto/expansion.h>
 #include <string.h>
 #include "boardops.h"
+#include "div.h"
 #include "cardpair.h"
 
 extern struct ExpansionBase *ExpansionBase;
@@ -357,12 +358,12 @@ static const struct P2Timing *p2_gtf(const struct PrismMode *m, struct P2Timing 
     if (vsbp < 4)
         vsbp = 4;
     vtotal = h + 1 + vsbp;
-    duty10 = 300 - (3 * hperiod) / 1000;                     /* blanking share, tenths of a percent */
+    duty10 = 300 - udiv(3 * hperiod, 1000);                     /* blanking share, tenths of a percent */
     if (duty10 < 100)
         duty10 = 100;
     hblank = (w * duty10 / (1000 - duty10) + 8) / 16 * 16;
     htotal = w + hblank;
-    hsync = ((htotal * 8 / 100) + 4) / 8 * 8;
+    hsync = (udiv(htotal * 8, 100) + 4) / 8 * 8;
     if (hblank / 2 < hsync + 8)          /* small modes: no room for the sync in the blanking */
         return NULL;
     hfront = hblank / 2 - hsync;
