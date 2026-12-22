@@ -286,9 +286,21 @@ read back and its 2 MB were taken for 1 MB. The driver sets them first.
 
 The 8514-style registers are 16-bit I/O ports; the emulator takes them a
 byte at a time as well (port and port + 1), and a command starts when the
-high byte of `$9AE8` is written (`vid_s3.cpp` 218-340). The driver writes
-bytes, low byte first, so a bridge's byte order for 16-bit I/O does not
-come into it.
+high byte of `$9AE8` is written (`vid_s3.cpp` 218-340). Behind a PCI
+bridge the driver writes bytes, low byte first, so the bridge's byte order
+for 16-bit I/O does not come into it. On a CyberVision 64 it uses 16-bit
+accesses: the board passes them to the chip with the value as it is, with
+the byte swap bits clear (§10). The Linux and NetBSD drivers drive the
+engine that way, and Amiberry's CV64 does the same
+(`gfxboard_wput_io_gfxchip()`).
+
+The status is read as a word too: bit 9 set while the engine draws, bit 0
+set while fewer than 8 command FIFO entries are free. Before each group of
+up to 8 register writes the driver waits for bit 0 to clear (X.org's
+`WaitQueue(8)`). The CV64's Trio64 needs this: with byte writes and no
+FIFO checks, each operation queued up to 28 writes, and the engine drew
+garbage on a real board (issue #72). Later revisions (Trio64V+, V2) hold
+the bus with PCI retry cycles instead.
 
 | Port | Register |
 |---|---|
@@ -351,10 +363,9 @@ fill wait for the data; bits 10-9 = 0 take it 8 bits at a time from the
 pixel transfer port `$E2E8`, the leftmost pixel in bit 7, as in an Amiga
 template. Each row starts with a new byte; the bits left over at
 its end are dropped (`vid_s3.cpp` 557-592, 2041-2120). The data goes
-through the command FIFO: the status bit 0 at `$9AE8` is set while fewer
-than 8 entries are free (X.org's `WaitQueue(8)`; the emulator sets the
-low byte only when the FIFO is full), so the driver checks it before
-every 8 bytes.
+through the command FIFO, so the driver checks the status bit 0 (§8)
+before every 8 bytes (the emulator sets the low byte only when the FIFO
+is full). The data goes as byte writes, also on a CyberVision 64.
 The pixel control goes back to 0 (foreground mix always) afterwards.
 
 ## 9. The ViRGE (86C325) and ViRGE/DX, /GX (86C375, 86C385)
