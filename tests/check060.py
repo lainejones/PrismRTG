@@ -7,7 +7,7 @@ Until 68060.library is loaded from disk nobody emulates them, so code that runs 
 boot must be free of them: MULU.L/MULS.L with a 64 bit product, DIVU.L/DIVS.L with a 64 bit
 dividend, MOVEP, CHK2, CMP2, CAS2 (and misaligned CAS, which cannot be seen here).
 Needs m68k-amigaos-objdump (run it under WSL). It reads code hunks from start to end, so data
-between the code can give a false alarm; what is most likely that is marked (data?). Exit code 1 if it found any.
+between the code can give a false alarm; what is most likely that (strings, too) is marked (data?). Exit code 1 if it found any.
 """
 import os
 import re
@@ -54,6 +54,17 @@ def code_hunks(d):
             sys.exit("hunk $%x" % t)
 
 
+def in_string(code, at):
+    """inside a C string of 6 characters or more: "FAILED" reads as a DIVUL.L"""
+    text = lambda c: 32 <= c < 127 or c in (9, 10)
+    a = b = at
+    while a > 0 and text(code[a - 1]):
+        a -= 1
+    while b < len(code) and text(code[b]):
+        b += 1
+    return b >= at + 2 and b - a >= 6 and code[b:b + 1] == b"\0" == code[a - 1:a]
+
+
 def bad(code):
     with tempfile.NamedTemporaryFile(delete=False) as f:
         f.write(code)
@@ -72,7 +83,8 @@ def bad(code):
                 or op & 0xF138 == 0x0108                                # movep
                 or op & 0xF9C0 == 0x00C0 and op >> 9 & 3 != 3 and op & 0x38 >= 0x10 and len(w) > 1 and not w[1] & 0x07FF
                 or op in (0x0CFC, 0x0EFC)):                             # cas2
-            yield int(m.group(1), 16), m.group(3)
+            at = int(m.group(1), 16)
+            yield at, m.group(3), in_string(code, at)
     if n < 10:
         sys.exit("the disassembler gave nothing")
 
@@ -81,8 +93,8 @@ rc = 0
 for path in sys.argv[1:] or sys.exit(__doc__):
     k = 0
     for h, code in enumerate(code_hunks(open(path, "rb").read())):
-        for at, text in bad(code):
-            data = text.startswith(("movep", "chk2", "cmp2"))     # gcc never writes these: a table or a string
+        for at, text, string in bad(code):
+            data = string or text.startswith(("movep", "chk2", "cmp2"))     # gcc never writes these: a table or a string
             print("%s: code hunk %d +$%05x  %s%s" % (path, h, at, text, "   (data?)" if data else ""))
             k += not data
     print("%s: %s" % (path, "%d instructions a 68060 lacks" % k if k else "ok"))

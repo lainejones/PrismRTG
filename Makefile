@@ -134,7 +134,7 @@ $(eval $(call prog,PrismShow,tools/prismshow.c))
 # single-source tools named after their source: out/NAME from tools/NAME.c.
 # Hardware probes (real boards only) are among them, built so they cannot
 # rot unnoticed.
-TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmreq lastalert \
+TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmreq lastalert stackmark \
         wintest prismlog copperlists p96test cgxtest mirrortest trapwatch tmpltest ropcheck invcheck \
         vrampeek bigpointer movebench dragcheck dopusscreen busydraw stftest vramcheck \
         prismstate pencheck pentest icondraw scrolldamage clipdamage scrollbf areatest glpresent elltest \

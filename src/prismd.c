@@ -1620,6 +1620,17 @@ static ULONG c_a0a1d0d1d2(APTR fn, APTR base, APTR x, APTR y, ULONG a, ULONG b, 
  * (stubs.S counts its handler calls here too). */
 volatile LONG inPatch;
 
+/* Stacks for patches called with little left of the caller's (stubs.S
+ * low_call takes them from here and puts them back). Made when first needed,
+ * kept until PrismD quits; as many as there were such calls at once. A free
+ * one starts with the address of the next. */
+ULONG *lowStacks;
+
+ULONG *low_new(void)
+{
+    return AllocMem(LOW_SIZE, MEMF_PUBLIC);
+}
+
 /* one instruction each, so a task switch can't split the update */
 #define ENTER() __asm volatile ("addq.l #1,_inPatch" ::: "cc", "memory")
 #define LEAVE() __asm volatile ("subq.l #1,_inPatch" ::: "cc", "memory")
@@ -1720,7 +1731,7 @@ static void qhdr(struct QueryHeader *q, ULONG tag, ULONG id, ULONG size)
 #define PRISM_TICKS 11
 #endif
 
-static ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
+ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
                                   ULONG size __asm("d0"), ULONG tag __asm("d1"),
                                   ULONG id __asm("d2"))
 {
@@ -1850,7 +1861,7 @@ static BOOL P_CloseMonitor(struct MonitorSpec *ms __asm("a0"))
 
 /* ---- view patches --------------------------------------------------- */
 
-static ULONG P_MakeVPort(struct View *v __asm("a0"), struct ViewPort *vp __asm("a1"))
+ULONG P_MakeVPort(struct View *v __asm("a0"), struct ViewPort *vp __asm("a1"))
 {
     ULONG r;
     ENTER();
@@ -1860,7 +1871,7 @@ static ULONG P_MakeVPort(struct View *v __asm("a0"), struct ViewPort *vp __asm("
     return r;
 }
 
-static ULONG P_MrgCop(struct View *v __asm("a1"))
+ULONG P_MrgCop(struct View *v __asm("a1"))
 {
     struct ViewPort *all[32], *head = NULL, *tail = NULL, *vp, *lastNext;
     int n = 0, i;
@@ -1899,7 +1910,7 @@ static ULONG P_MrgCop(struct View *v __asm("a1"))
     return r;
 }
 
-static void P_LoadView(struct View *v __asm("a1"))
+void P_LoadView(struct View *v __asm("a1"))
 {
     ENTER();
     c_a1(o_LoadView, GfxBase, v);
@@ -1970,7 +1981,7 @@ static void record_vp(struct ViewPort *vp, ULONG n, ULONG r, ULONG g, ULONG b)
     UNLOCK();
 }
 
-static void P_SetRGB32(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
+void P_SetRGB32(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
                        ULONG r __asm("d1"), ULONG g __asm("d2"), ULONG b __asm("d3"))
 {
     ENTER();
@@ -1980,7 +1991,7 @@ static void P_SetRGB32(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
     LEAVE();
 }
 
-static void P_SetRGB4(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
+void P_SetRGB4(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
                       ULONG r __asm("d1"), ULONG g __asm("d2"), ULONG b __asm("d3"))
 {
     ENTER();
@@ -1989,7 +2000,7 @@ static void P_SetRGB4(struct ViewPort *vp __asm("a0"), ULONG n __asm("d0"),
     LEAVE();
 }
 
-static void P_LoadRGB32(struct ViewPort *vp __asm("a0"), const ULONG *t __asm("a1"))
+void P_LoadRGB32(struct ViewPort *vp __asm("a0"), const ULONG *t __asm("a1"))
 {
     ENTER();
     if (t) {
@@ -2031,7 +2042,7 @@ static void P_LoadRGB32(struct ViewPort *vp __asm("a0"), const ULONG *t __asm("a
     LEAVE();
 }
 
-static void P_LoadRGB4(struct ViewPort *vp __asm("a0"), const UWORD *t __asm("a1"),
+void P_LoadRGB4(struct ViewPort *vp __asm("a0"), const UWORD *t __asm("a1"),
                        ULONG n __asm("d0"))
 {
     ENTER();
@@ -2427,7 +2438,7 @@ static struct ModeRec *wanted_mode(struct NewScreen *ns, struct TagItem *tags,
     return mr;
 }
 
-static struct Screen *P_OpenScreenTagList(struct NewScreen *ns __asm("a0"),
+struct Screen *P_OpenScreenTagList(struct NewScreen *ns __asm("a0"),
                                           struct TagItem *tags __asm("a1"))
 {
     struct TagItem *ext;
@@ -2453,7 +2464,7 @@ static struct Screen *P_OpenScreenTagList(struct NewScreen *ns __asm("a0"),
 /* ScrollVPort(vp a0): Intuition's autoscroll moved an oversized Prism
  * screen's RasInfo offsets - show that part. Other ViewPorts go on to
  * graphics. */
-static void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
+void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
 {
     struct PScreen *ps;
     ENTER();
@@ -2477,7 +2488,7 @@ static void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
 /* CloseWindow(w a0): a video layer (cgxvideo.library) attached to it must
  * not be composed from a freed window: its PIP record leaves the list now
  * (the layer's handle keeps the record; DetachVLayer frees it). */
-static void P_CloseWindow(struct Window *w __asm("a0"))
+void P_CloseWindow(struct Window *w __asm("a0"))
 {
     ENTER();
     p96_pip_window_gone(w);
@@ -2485,7 +2496,7 @@ static void P_CloseWindow(struct Window *w __asm("a0"))
     LEAVE();
 }
 
-static struct Screen *P_OpenScreen(struct NewScreen *ns __asm("a0"))
+struct Screen *P_OpenScreen(struct NewScreen *ns __asm("a0"))
 {
     struct TagItem *ext;
     struct ModeRec *mr;
@@ -2504,7 +2515,7 @@ static struct Screen *P_OpenScreen(struct NewScreen *ns __asm("a0"))
     return s;
 }
 
-static BOOL P_CloseScreen(struct Screen *s __asm("a0"))
+BOOL P_CloseScreen(struct Screen *s __asm("a0"))
 {
     struct PScreen *ps;
     BOOL r;
@@ -3039,6 +3050,10 @@ static ULONG P_TimedDisplayAlert(ULONG num __asm("d0"), UBYTE *str __asm("a0"),
     return alert(o_TimedDisplayAlert, num, str, height, time);
 }
 
+/* stubs.S: P_X, on a stack of PrismD's when the caller's is nearly used up */
+extern void low_GetDisplayInfoData(void), low_MakeVPort(void), low_MrgCop(void), low_LoadView(void), low_SetRGB32(void), low_LoadRGB32(void),
+    low_SetRGB4(void), low_LoadRGB4(void), low_OpenScreenTagList(void), low_OpenScreen(void), low_ScrollVPort(void), low_CloseWindow(void), low_CloseScreen(void);
+
 static struct Patch patches[] = {
     GFX_T(BltBitMap,             0x01e),
     GFX_T(BltBitMapRastPort,     0x25e),
@@ -3079,22 +3094,22 @@ static struct Patch patches[] = {
     GFX_T(CoerceMode,            0x3a8),
     { (struct Library **)&GfxBase, -0x2dc, (APTR)P_NextDisplayInfo,    &o_NextDisplayInfo },
     { (struct Library **)&GfxBase, -0x2d6, (APTR)P_FindDisplayInfo,    &o_FindDisplayInfo },
-    { (struct Library **)&GfxBase, -0x2f4, (APTR)P_GetDisplayInfoData, &o_GetDisplayInfoData },
+    { (struct Library **)&GfxBase, -0x2f4, (APTR)low_GetDisplayInfoData, &o_GetDisplayInfoData },
     { (struct Library **)&GfxBase, -0x31e, (APTR)P_ModeNotAvailable,   &o_ModeNotAvailable },
     { (struct Library **)&GfxBase, -0x2ca, (APTR)P_OpenMonitor,        &o_OpenMonitor },
     { (struct Library **)&GfxBase, -0x2d0, (APTR)P_CloseMonitor,       &o_CloseMonitor },
-    { (struct Library **)&GfxBase, -0x0d8, (APTR)P_MakeVPort,          &o_MakeVPort },
-    { (struct Library **)&GfxBase, -0x0d2, (APTR)P_MrgCop,             &o_MrgCop },
-    { (struct Library **)&GfxBase, -0x0de, (APTR)P_LoadView,           &o_LoadView },
-    { (struct Library **)&GfxBase, -0x354, (APTR)P_SetRGB32,           &o_SetRGB32 },
-    { (struct Library **)&GfxBase, -0x372, (APTR)P_LoadRGB32,          &o_LoadRGB32 },
-    { (struct Library **)&GfxBase, -0x120, (APTR)P_SetRGB4,            &o_SetRGB4 },
-    { (struct Library **)&GfxBase, -0x0c0, (APTR)P_LoadRGB4,           &o_LoadRGB4 },
-    { (struct Library **)&IntuitionBase, -0x264, (APTR)P_OpenScreenTagList, &o_OpenScreenTagList },
-    { (struct Library **)&IntuitionBase, -0x0c6, (APTR)P_OpenScreen,   &o_OpenScreen },
-    { (struct Library **)&GfxBase,       -0x24c, (APTR)P_ScrollVPort,  &o_ScrollVPort },
-    { (struct Library **)&IntuitionBase, -0x048, (APTR)P_CloseWindow,  &o_CloseWindow },
-    { (struct Library **)&IntuitionBase, -0x042, (APTR)P_CloseScreen,  &o_CloseScreen },
+    { (struct Library **)&GfxBase, -0x0d8, (APTR)low_MakeVPort,          &o_MakeVPort },
+    { (struct Library **)&GfxBase, -0x0d2, (APTR)low_MrgCop,             &o_MrgCop },
+    { (struct Library **)&GfxBase, -0x0de, (APTR)low_LoadView,           &o_LoadView },
+    { (struct Library **)&GfxBase, -0x354, (APTR)low_SetRGB32,           &o_SetRGB32 },
+    { (struct Library **)&GfxBase, -0x372, (APTR)low_LoadRGB32,          &o_LoadRGB32 },
+    { (struct Library **)&GfxBase, -0x120, (APTR)low_SetRGB4,            &o_SetRGB4 },
+    { (struct Library **)&GfxBase, -0x0c0, (APTR)low_LoadRGB4,           &o_LoadRGB4 },
+    { (struct Library **)&IntuitionBase, -0x264, (APTR)low_OpenScreenTagList, &o_OpenScreenTagList },
+    { (struct Library **)&IntuitionBase, -0x0c6, (APTR)low_OpenScreen,   &o_OpenScreen },
+    { (struct Library **)&GfxBase,       -0x24c, (APTR)low_ScrollVPort,  &o_ScrollVPort },
+    { (struct Library **)&IntuitionBase, -0x048, (APTR)low_CloseWindow,  &o_CloseWindow },
+    { (struct Library **)&IntuitionBase, -0x042, (APTR)low_CloseScreen,  &o_CloseScreen },
     { (struct Library **)&IntuitionBase, -0x05a, (APTR)P_DisplayAlert, &o_DisplayAlert },
     { (struct Library **)&SysBase, -0x06c, (APTR)P_Alert, &o_Alert },
     { (struct Library **)&IntuitionBase, -0x336, (APTR)P_TimedDisplayAlert, &o_TimedDisplayAlert },
@@ -3282,6 +3297,28 @@ static BOOL p96_monitor_installed(void)
     return found;
 }
 
+/* Console windows open and draw on the stack of the CON: handler's own
+ * process: Intuition and layers, and PrismD's patches below them. Kickstart
+ * 3.1 gives it 3200 bytes and an A4000 with a ZZ9000 used 3296, so opening
+ * or closing a window wrote over whatever lay below the stack: restarts,
+ * address errors, dead windows. (3.2 gives 4096.) A patch moves to another
+ * stack when little is left (stubs.S), which also covers the handlers that
+ * run already, such as the boot console's; new ones simply get more. The size is in the device
+ * nodes and counts for every handler started from now on. */
+#define CON_STACK 8192
+
+static void console_stack(void)
+{
+    struct DosList *d = LockDosList(LDF_DEVICES | LDF_READ);
+    while ((d = NextDosEntry(d, LDF_DEVICES))) {
+        const UBYTE *n = (const UBYTE *)BADDR(d->dol_Name);
+        if (n && n[0] == 3 && (!strnicmp((const char *)n + 1, "CON", 3) || !strnicmp((const char *)n + 1, "RAW", 3)) &&
+            d->dol_misc.dol_handler.dol_StackSize < CON_STACK)
+            d->dol_misc.dol_handler.dol_StackSize = CON_STACK;
+    }
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+}
+
 static void install(void)
 {
     ULONG i;
@@ -3319,6 +3356,11 @@ static BOOL uninstall(void)
     while (inPatch)
         Delay(5);
     Delay(25);
+    while (lowStacks) {
+        ULONG *b = lowStacks;
+        lowStacks = (ULONG *)b[0];
+        FreeMem(b, LOW_SIZE);
+    }
     return TRUE;
 }
 
@@ -4226,6 +4268,7 @@ int main(void)
     if (chipTop == 0xffffffffUL)
         printf("PrismD: Picasso96 is running as well: its bitmaps and its API library are left to it\n");
     STAGE("installing patches");
+    console_stack();
     install();
     STAGE("patches in");
     wb_mode_fallback();               /* a board missing: Workbench on the card all the same */
