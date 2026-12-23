@@ -17,7 +17,8 @@ Facts only; no code was taken over. The sources:
 * **openpci.library 40.16** (Thomas Richter, Aminet
   `driver/other/openpci68k.lha`): `Development/openpci.doc`, `openpci.fd`,
   `Include/libraries/pcitags.h`.
-* S3's data books, cited by section: the **ViRGE book**, *ViRGE
+* S3's data books, cited by section: the **Trio64 book**, *Trio32/Trio64
+  Integrated Graphics Accelerators* (March 1995), the **ViRGE book**, *ViRGE
   Integrated 3D Accelerator* (86C325), and the **DX book**, *ViRGE/DX &
   GX 3D Accelerators* (preliminary), which lists what the 86C375/385
   change.
@@ -284,30 +285,40 @@ read back and its 2 MB were taken for 1 MB. The driver sets them first.
 
 ## 8. The drawing engine, through I/O ports
 
-The 8514-style registers are 16-bit I/O ports; the emulator takes them a
-byte at a time as well (port and port + 1), and a command starts when the
-high byte of `$9AE8` is written (`vid_s3.cpp` 218-340). Behind a PCI
-bridge the driver writes bytes, low byte first, so the bridge's byte order
-for 16-bit I/O does not come into it. On a CyberVision 64 it uses 16-bit
-accesses: the board passes them to the chip with the value as it is, with
-the byte swap bits clear (§10). The Linux and NetBSD drivers drive the
-engine that way, and Amiberry's CV64 does the same
-(`gfxboard_wput_io_gfxchip()`).
+The 8514-style registers are 16-bit I/O ports, and the driver reads and
+writes them as such, as the Trio32/Trio64 data book (March 1995, chapters
+13 and 18) does in all its examples; it does not say that byte accesses
+work. The emulator takes bytes too (port and port + 1, a command starting
+when the high byte of `$9AE8` is written; `vid_s3.cpp` 218-340), and an
+earlier driver used them; on a real CyberVision 64 that drew garbage
+(issue #72).
 
-The status is read as a word too: bit 9 set while the engine draws, bit 0
-set while fewer than 8 command FIFO entries are free. Before each group of
-up to 8 register writes the driver waits for bit 0 to clear (X.org's
-`WaitQueue(8)`). The CV64's Trio64 needs this: with byte writes and no
-FIFO checks, each operation queued up to 28 writes, and the engine drew
-garbage on a real board (issue #72). Later revisions (Trio64V+, V2) hold
-the bus with PCI retry cycles instead.
+The byte order of a 16-bit access is the bus's:
+* A **CyberVision 64** passes it to the chip with its value as it is, with
+  the byte swap bits clear (§10). The Linux and NetBSD drivers drive the
+  engine that way, and Amiberry's CV64 does the same
+  (`gfxboard_wput_io_gfxchip()`).
+* A **PCI bridge** keeps each byte at its address, so the value is
+  byte-swapped. p96drivers' S3Trio64.card does the same on real PCI cards,
+  and so does Amiberry's Prometheus (`pci_io_wput()`).
+
+The status (`$9AE8`, read) has bit 9 set while the engine draws and bit
+10 when the command FIFO is empty. Bits 7-0 tell how full the FIFO is:
+status bit n, register bit 8 - n, is 0 when at least n entries are free
+(the Trio64's 13 entries continue in bits 15-11; the Trio32 has 8). Every
+register write takes an entry, and so does every byte of pixel data
+(§8.2). The original Trio64, as on the CV64, drops a write that finds the
+FIFO full; later revisions (Trio64V+, V2) hold the bus with PCI retry
+cycles instead. So the driver keeps count of the entries the last status
+read showed free, up to 8, and when none are left reads the status again
+until one is (X.org's `WaitQueue(1)`).
 
 | Port | Register |
 |---|---|
 | `$82E8` / `$86E8` | current Y / X (the source corner of a BitBlt) |
 | `$8AE8` / `$8EE8` | destination Y / X |
 | `$96E8` | width - 1 |
-| `$9AE8` | write: command; read: status, bit 9 (bit 1 of `$9AE9`) = busy |
+| `$9AE8` | write: command; read: status (bit 9 busy, bits 7-0 FIFO, above) |
 | `$A6E8` | foreground colour |
 | `$AAE8` | write mask |
 | `$BAE8` | foreground mix: bits 6-5 the source (1 = foreground colour, 3 = display memory), bits 3-0 the operation (7 = the source as it is) |
@@ -362,10 +373,10 @@ draws only part of each byte at 16 and 32 bits. Command bit 8 makes the
 fill wait for the data; bits 10-9 = 0 take it 8 bits at a time from the
 pixel transfer port `$E2E8`, the leftmost pixel in bit 7, as in an Amiga
 template. Each row starts with a new byte; the bits left over at
-its end are dropped (`vid_s3.cpp` 557-592, 2041-2120). The data goes
-through the command FIFO, so the driver checks the status bit 0 (§8)
-before every 8 bytes (the emulator sets the low byte only when the FIFO
-is full). The data goes as byte writes, also on a CyberVision 64.
+its end are dropped (`vid_s3.cpp` 557-592, 2041-2120). With 8-bit
+transfers the data book has the data written as bytes; each takes a
+command FIFO entry and is counted as in §8 (the emulator sets the status's
+low byte only when the FIFO is full).
 The pixel control goes back to 0 (foreground mix always) afterwards.
 
 ## 9. The ViRGE (86C325) and ViRGE/DX, /GX (86C375, 86C385)
@@ -514,10 +525,12 @@ memory clock with the chip's own counter (SR14, SR16/SR17; ViRGE book
 ## 10. The CyberVision 64
 
 A Zorro III board by Phase 5, with an S3 Trio64 and 2 or 4 MB of video
-memory. Sources: NetBSD's `sys/arch/amiga/dev/grf_cv.c` (for facts only),
-p96drivers' `s3trio64/card_cybervision64.cpp` and `chip_s3trio64.cpp`, and
-Amiberry's `gfxboard.cpp`. **Emulation only**: tested on Amiberry and
-WinUAE, but not on a real card.
+memory. Sources: NetBSD's `sys/arch/amiga/dev/grf_cv.c` and Linux's old
+`drivers/video/cyberfb.c` (for facts only), p96drivers'
+`s3trio64/card_cybervision64.cpp` and `chip_s3trio64.cpp`, and Amiberry's
+`gfxboard.cpp`. Tested on a real CyberVision 64 in an A4000/040 (p96cts
+passes at 800x600 at 8 and 16 bits, PrismBench at 640x480x8; 32 bits not
+yet; issue #72, PR #73), and on Amiberry and WinUAE.
 
 The autoconfig manufacturer ID is **8512**, the product ID **34**. Offsets
 from the board's base address:
