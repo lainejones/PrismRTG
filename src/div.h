@@ -36,6 +36,14 @@ static inline ULONG div255(UWORD x)
     return ((ULONG)x * k) >> 23;
 }
 
+/* one colour channel, c over d with alpha a, na = 255 - a: (d * na + c * a) / 255
+ * to the nearest. (v + (v >> 8)) >> 8 is that for every v = sum + 128 there is. */
+static inline UWORD blend1(UWORD d, UWORD c, UWORD na, UWORD a)
+{
+    UWORD v = (UWORD)((ULONG)d * na) + (UWORD)((ULONG)c * a) + 128;
+    return (UWORD)(v + (v >> 8)) >> 8;
+}
+
 /* the brightness 0-255 of a colour, (3 red + 4 green + 2 blue) / 9: the sum is
  * 2295 at most, and x * 7282 >> 16 is x / 9 up to 32767 */
 static inline UBYTE grey9(ULONG rgb)

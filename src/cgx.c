@@ -972,34 +972,17 @@ static void px_put(struct PBitMap *p, ULONG c, UBYTE *d)
         d[ai] = a;
 }
 
-/* One channel of blend(): old + (ULONG)((new - old) * alpha) / 255. A negative
- * product counts as itself + 2^32, and 2^32 is 255 * 0x1010101 + 1, so its
- * quotient is 0x1010101 + (product + 1) / 255 rounded down; 256 * 255 more
- * makes that dividend positive (tests/div.c). */
-#define BLEND1(out, new, old) do { \
-        LONG p = (LONG)(WORD)((new) - (old)) * alpha; \
-        (out) = (old); \
-        if (p < 0) { p += 256 * 255 + 1; (out) += wrap; } \
-        (out) += ((ULONG)(UWORD)p * k) >> shift; \
-    } while (0)
-
-/* c over d with alpha a (0-255). MULU.W with its constants in registers: per
- * pixel 11.1 us on an A2000's 68030 and 2.4 on an A4000's 68060; / 255 written out
- * took 12.5 and, as a 64-bit MULU.L the 68060 traps on, 26. */
+/* c over d with alpha a (0-255), each channel rounded to the nearest: blend1()
+ * in div.h, two MULU.W and no division. */
 static ULONG blend(ULONG d, ULONG c, ULONG a)
 {
-    ULONG r, g, b, dr = (d >> 16) & 255, dg = (d >> 8) & 255, db = d & 255;
-    ULONG shift = 23, wrap = 0x1010101UL - 256;
-    UWORD k = 0x8081;                    /* x * k >> 23 is x / 255 */
-    WORD alpha = a;
+    UWORD na;
     if (a >= 255) return c & 0xffffff;
     if (!a) return d;
-    __asm("" : "+d"(k), "+d"(shift), "+d"(alpha));
-    __asm("" : "+r"(wrap));
-    BLEND1(r, (c >> 16) & 255, dr);
-    BLEND1(g, (c >> 8) & 255, dg);
-    BLEND1(b, c & 255, db);
-    return (r << 16) | (g << 8) | b;
+    na = 255 - a;
+    return ((ULONG)blend1((UBYTE)(d >> 16), (UBYTE)(c >> 16), na, a) << 16) |
+           ((ULONG)blend1((UBYTE)(d >> 8), (UBYTE)(c >> 8), na, a) << 8) |
+           blend1((UBYTE)d, (UBYTE)c, na, a);
 }
 
 struct AlphaCtx {

@@ -15,9 +15,13 @@ int main(void)
     LONG n;
     for (i = 0; i <= 65535; i++)
         assert(div255(i) == i / by);
-    /* BLEND1's quotient of a negative product (cgx.c) */
-    for (n = -65025; n < 0; n++)
-        assert(div255(n + 256 * 255 + 1) + 0x1010101UL - 256 == (ULONG)n / by);
+    /* blend1: every old and new value with every alpha, to the nearest */
+    for (i = 0; i < 256; i++)
+        for (k = 0; k < 256; k++)
+            for (n = 0; n < 256; n++) {
+                v = i * (255 - n) + k * n;
+                assert(blend1(i, k, 255 - n, n) == (v * 2 + by) / (by * 2));
+            }
     /* grey9: every sum there is, and rubbish in the top byte */
     for (i = 0; i < 0x1000000; i += 0x10305)
         for (k = 0; k < 256; k++) {
