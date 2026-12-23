@@ -8,27 +8,170 @@
 
         .text
 
+| A patch runs on the stack of whoever called: Kickstart 3.1 gives the CON:
+| handler 3200 bytes, and Intuition and layers have used most of them when
+| PrismD is reached. Its deepest chain is about 1.5 KB (tests/stack_audit.sh)
+| and the system calls at the end of it come on top, so with less
+| than STACK_LOW left the call moves to a stack of PrismD's.
+| Branches to \low then; uses d0 and a0. On the supervisor stack the
+| difference is far from a small positive number: never low.
+| Every patched call pays for this, and 1.5% of a short line was too much on
+| a 68030 (2026-12-23), so the address of SysBase->ThisTask is part of the
+| instruction: low_sites() in prismd.c writes it into every place listed in
+| lowSites, before the patches go in.
+        .equ    STACK_LOW, 2400
+        .equ    ThisTask, 276
+        .equ    tc_SPLower, 58
+        .data
+        .even
+        .globl _lowSites
+_lowSites:
+        .text
+        .macro LOWSTACK low, limit=STACK_LOW
+97:     .word   0x2079                          | movea.l (address).l,a0
+        .long   0
+        .data
+        .long   97b+2
+        .text
+        move.l  sp,d0
+        sub.l   tc_SPLower(a0),d0
+        cmp.l   #\limit,d0
+        bcs.s   \low
+        .endm
+
+| ULONG low_call(APTR fn, ULONG a, ULONG b): fn(a, b) on a stack of
+| PrismD's, or on this one if there is no memory for one. The task gets the
+| new bounds too, so a patch called from in there finds plenty and stays.
+| Not exec's StackSwap: its Disable and Enable write to the custom chips,
+| and with a 4 KB stack, which most programs have, that is paid on every
+| call (RectFill 14% slower on the A4000). Forbid is enough: only a task
+| switch could see the bounds and the pointer disagree. A free stack holds
+| the next free one in its first longword, one in use the caller's lower
+| and upper bound and stack pointer.
+        .equ    LOW_SIZE, 8192                  | prismint.h has it too
+        .equ    TDNestCnt, 295
+        .equ    tc_SPUpper, 62
+        .equ    Permit, -138
+        .globl _low_call
+_low_call:
+        movem.l d2/a2-a3/a6,-(sp)
+        movea.l 20(sp),a2
+        movea.l _SysBase,a6
+        addq.b  #1,TDNestCnt(a6)                | Forbid
+        move.l  _lowStacks,d0
+        beq.s   3f
+        movea.l d0,a3
+        move.l  (a3),_lowStacks
+1:      move.l  24(sp),d0
+        move.l  28(sp),d1
+        movea.l ThisTask(a6),a1
+        move.l  tc_SPLower(a1),(a3)
+        move.l  tc_SPUpper(a1),4(a3)
+        move.l  sp,8(a3)
+        lea     16(a3),a0
+        move.l  a0,tc_SPLower(a1)
+        lea     LOW_SIZE(a3),a0
+        move.l  a0,tc_SPUpper(a1)
+        movea.l a0,sp
+        move.l  d1,-(sp)
+        move.l  d0,-(sp)
+        jsr     Permit(a6)
+        jsr     (a2)
+        move.l  d0,d2
+        addq.b  #1,TDNestCnt(a6)
+        movea.l ThisTask(a6),a1
+        move.l  (a3),tc_SPLower(a1)
+        move.l  4(a3),tc_SPUpper(a1)
+        movea.l 8(a3),sp
+        move.l  _lowStacks,(a3)
+        move.l  a3,_lowStacks
+        jsr     Permit(a6)
+        move.l  d2,d0
+2:      movem.l (sp)+,d2/a2-a3/a6
+        rts
+| none free: a new one
+3:      jsr     Permit(a6)
+        jsr     _low_new
+        tst.l   d0
+        beq.s   4f
+        movea.l d0,a3
+        addq.b  #1,TDNestCnt(a6)
+        bra.s   1b
+4:      move.l  28(sp),-(sp)
+        move.l  28(sp),-(sp)
+        jsr     (a2)
+        addq.l  #8,sp
+        bra.s   2b
+
+| The patches written as plain C functions with register arguments
+| (prismd.c P_X): low_X is what goes into the library
+        .macro LOWP name, limit=STACK_LOW
+        .globl _low_\name
+_low_\name:
+        move.l  a0,-(sp)
+        move.l  d0,-(sp)
+        LOWSTACK 8f, \limit
+        move.l  (sp)+,d0
+        movea.l (sp)+,a0
+        jra     _P_\name
+8:      move.l  (sp)+,d0
+        movea.l (sp)+,a0
+        movem.l d0-d7/a0-a6,-(sp)
+        move.l  sp,-(sp)
+        pea     _P_\name
+        pea     _call_regs
+        jsr     _low_call
+        lea     12(sp),sp
+        movem.l (sp)+,d0-d7/a0-a6               | d0: the result
+        rts
+        .endm
+
+        LOWP GetDisplayInfoData
+        LOWP MakeVPort
+        LOWP MrgCop
+        LOWP LoadView
+        LOWP SetRGB32
+        LOWP LoadRGB32
+        LOWP SetRGB4
+        LOWP LoadRGB4
+| Opening a screen takes a lot of stack in Intuition itself, and the CON:
+| handler does it when a script prints during the boot and Workbench's
+| screen is not there yet: 28 bytes of its 3200 were left with PrismD.
+        LOWP OpenScreenTagList, 6000
+        LOWP OpenScreen, 6000
+        LOWP ScrollVPort
+        LOWP CloseWindow
+        LOWP CloseScreen
+
 | _inPatch counts the tasks inside a handler, so PrismD can wait for them
 | before it quits (prismd.c ENTER/LEAVE); one instruction each way
+| Little stack left (LOWSTACK, below): the handler runs on another one.
         .macro BODY name
         movem.l d0-d7/a0-a6,-(sp)
         move.l  sp,-(sp)
         addq.l  #1,_inPatch
+        LOWSTACK 8f
         jsr     _h_\name
-        subq.l  #1,_inPatch
-        addq.l  #4,sp
+9:      subq.l  #1,_inPatch
         tst.l   d0
-        bne.s   1f
+        beq.s   1f
+| handled: the C code kept d2-d7/a2-a6, so only d0 (the result), d1, a0
+| and a1 are read back - a memory read is the expensive part of a call.
+| (The longword below the registers is the handler's argument.)
+        move.l  4(sp),d0
+        move.l  8(sp),d1
+        movea.l 36(sp),a0
+        movea.l 40(sp),a1
+        lea     64(sp),sp
+        rts
+1:      addq.l  #4,sp
         movem.l (sp)+,d0-d7/a0-a6
         move.l  _o_\name,-(sp)
         rts
-| handled: the C code kept d2-d7/a2-a6, so only d0 (the result), d1, a0
-| and a1 are read back - a memory read is the expensive part of a call
-1:      move.l  (sp),d0
-        move.l  4(sp),d1
-        movem.l 32(sp),a0-a1
-        lea     60(sp),sp
-        rts
+8:      pea     _h_\name
+        jsr     _low_call
+        addq.l  #4,sp
+        bra.s   9b
         .endm
 
         .macro PATCH name
@@ -291,3 +434,8 @@ _call_regs:
         move.l  d0,(a1)
         movem.l (sp)+,d2-d7/a2-a6
         rts
+
+| the end of LOWSTACK's list: after the last use of it
+        .data
+        .long   0
+        .text

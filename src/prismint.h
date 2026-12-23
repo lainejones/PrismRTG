@@ -347,6 +347,9 @@ void            pbm_gone(struct PBitMap *p);
 /* render.c: paint a whole bitmap one pen (caller holds lock) */
 void            pbm_fill_pen(struct PBitMap *p, UBYTE pen);
 
+#define LOW_SIZE 8192            /* stubs.S has it too */
+ULONG *low_new(void);
+
 /* ---- patch trampolines (stubs.S) -------------------------------------
  *
  * Every M2 patch is an assembly stub that saves d0-d7/a0-a6 and calls
