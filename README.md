@@ -35,7 +35,7 @@ same day. It is free software under the GPL.
 | Apollo Vampire (SAGA), through its P96 driver | Real Vampire, by a user |
 | S3 ViRGE/DX on a PCI bridge (from 1.5 beta 1) | Real card |
 | S3 Trio64 and ViRGE on a PCI bridge (from 1.5 beta 1) | Emulator only |
-| Phase 5 CyberVision 64 (from the 1.5 betas) | Emulator only |
+| Phase 5 CyberVision 64 (from 1.5 beta 11) | Real card, by a user |
 | Village Tronic Picasso II, II+ and IV | Emulator only |
 | Piccolo, Piccolo SD64, GVP Spectrum 28/24, Ateo Graffity | Emulator only |
 | UAE's own RTG card (WinUAE, Amiberry, FS-UAE) | Emulator |

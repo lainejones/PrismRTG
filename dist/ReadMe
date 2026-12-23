@@ -48,6 +48,20 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 11
+  CyberVision 64: fills, copies, text and lines are drawn correctly on the
+  real card now, with an A4000 and a 68040. Thanks to codewiz.
+  CyberVision 64 and S3 Trio64: 1280x768 can be used as a custom size.
+  Thanks to codewiz.
+  Kickstart 3.1: opening and closing Shell and other console windows could
+  crash the Amiga, or leave the keyboard dead. Fixed.
+  Pixel format conversions (WritePixelArray) to 16-bit screens are faster
+  on a 68030 again, and a little faster on a 68060.
+  68060: PrismRTG no longer uses instructions this processor leaves to
+  68060.library. Alpha blending is several times faster.
+  Alpha blending towards a darker colour is exact now. It could be a shade
+  too bright.
+
 New in 1.5 beta 10
   CyberVision 64 and S3 Trio64: the mouse pointer is the card's own now,
   so it no longer flickers. The card has two pointer colours, so the two

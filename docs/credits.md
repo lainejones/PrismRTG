@@ -57,7 +57,9 @@ noted in every commit. With thanks to:
   measured PrismRTG against P96, which led to the faster layer locks,
   `AreaEnd()` and masked blits (#49); and made the boot flag file movable or
   off with `BOOTFLAG=` (#51); fixed text on Amiberry's S3 Trio64 and took the
-  measurements behind the Trio64's text and lines on its drawing engine (#59).
+  measurements behind the Trio64's text and lines on its drawing engine (#59);
+  wrote the Trio64's hardware pointer (#60); and made the drawing engine work
+  on a real CyberVision 64 (#72, #73) and found its missing 1280x768 (#75).
 * **LIV2** - found and fixed Viaduct's PC screen: a bitmap shallower than its
   PrismRTG friend is planar (#61); reported the Picasso II pointer colours, the
   software pointer flicker, and the software pointer that vanished while the
