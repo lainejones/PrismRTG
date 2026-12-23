@@ -1631,6 +1631,17 @@ ULONG *low_new(void)
     return AllocMem(LOW_SIZE, MEMF_PUBLIC);
 }
 
+/* the address of SysBase->ThisTask into every stack check of stubs.S (its
+ * LOWSTACK says why); before install() */
+extern ULONG *lowSites[];
+static void low_sites(void)
+{
+    ULONG **s;
+    for (s = lowSites; *s; s++)
+        **s = (ULONG)&SysBase->ThisTask;
+    CacheClearU();
+}
+
 /* one instruction each, so a task switch can't split the update */
 #define ENTER() __asm volatile ("addq.l #1,_inPatch" ::: "cc", "memory")
 #define LEAVE() __asm volatile ("subq.l #1,_inPatch" ::: "cc", "memory")
@@ -4269,6 +4280,7 @@ int main(void)
         printf("PrismD: Picasso96 is running as well: its bitmaps and its API library are left to it\n");
     STAGE("installing patches");
     console_stack();
+    low_sites();
     install();
     STAGE("patches in");
     wb_mode_fallback();               /* a board missing: Workbench on the card all the same */

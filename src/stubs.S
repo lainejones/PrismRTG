@@ -15,12 +15,24 @@
 | than STACK_LOW left the call moves to a stack of PrismD's.
 | Branches to \low then; uses d0 and a0. On the supervisor stack the
 | difference is far from a small positive number: never low.
+| Every patched call pays for this, and 1.5% of a short line was too much on
+| a 68030 (2026-12-23), so the address of SysBase->ThisTask is part of the
+| instruction: low_sites() in prismd.c writes it into every place listed in
+| lowSites, before the patches go in.
         .equ    STACK_LOW, 2400
         .equ    ThisTask, 276
         .equ    tc_SPLower, 58
+        .data
+        .even
+        .globl _lowSites
+_lowSites:
+        .text
         .macro LOWSTACK low, limit=STACK_LOW
-        movea.l _SysBase,a0
-        movea.l ThisTask(a0),a0
+97:     .word   0x2079                          | movea.l (address).l,a0
+        .long   0
+        .data
+        .long   97b+2
+        .text
         move.l  sp,d0
         sub.l   tc_SPLower(a0),d0
         cmp.l   #\limit,d0
@@ -141,18 +153,20 @@ _low_\name:
         LOWSTACK 8f
         jsr     _h_\name
 9:      subq.l  #1,_inPatch
-        addq.l  #4,sp
         tst.l   d0
-        bne.s   1f
+        beq.s   1f
+| handled: the C code kept d2-d7/a2-a6, so only d0 (the result), d1, a0
+| and a1 are read back - a memory read is the expensive part of a call.
+| (The longword below the registers is the handler's argument.)
+        move.l  4(sp),d0
+        move.l  8(sp),d1
+        movea.l 36(sp),a0
+        movea.l 40(sp),a1
+        lea     64(sp),sp
+        rts
+1:      addq.l  #4,sp
         movem.l (sp)+,d0-d7/a0-a6
         move.l  _o_\name,-(sp)
-        rts
-| handled: the C code kept d2-d7/a2-a6, so only d0 (the result), d1, a0
-| and a1 are read back - a memory read is the expensive part of a call
-1:      move.l  (sp),d0
-        move.l  4(sp),d1
-        movem.l 32(sp),a0-a1
-        lea     60(sp),sp
         rts
 8:      pea     _h_\name
         jsr     _low_call
@@ -420,3 +434,8 @@ _call_regs:
         move.l  d0,(a1)
         movem.l (sp)+,d2-d7/a2-a6
         rts
+
+| the end of LOWSTACK's list: after the last use of it
+        .data
+        .long   0
+        .text
