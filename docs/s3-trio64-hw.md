@@ -528,8 +528,9 @@ A Zorro III board by Phase 5, with an S3 Trio64 and 2 or 4 MB of video
 memory. Sources: NetBSD's `sys/arch/amiga/dev/grf_cv.c` and Linux's old
 `drivers/video/cyberfb.c` (for facts only), p96drivers'
 `s3trio64/card_cybervision64.cpp` and `chip_s3trio64.cpp`, and Amiberry's
-`gfxboard.cpp`. **Emulation only**: tested on Amiberry and
-WinUAE, but not on a real card.
+`gfxboard.cpp`. Tested on a real CyberVision 64 in an A4000/040 (p96cts
+passes at 800x600 at 8 and 16 bits, PrismBench at 640x480x8; 32 bits not
+yet; issue #72, PR #73), and on Amiberry and WinUAE.
 
 The autoconfig manufacturer ID is **8512**, the product ID **34**. Offsets
 from the board's base address:
