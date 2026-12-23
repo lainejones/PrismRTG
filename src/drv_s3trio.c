@@ -451,6 +451,8 @@ static const struct S3Timing s3_timings[] = {
     { 1024, 768, 60, 65000, 1048, 1184, 1344,  771,  777,  806, 0, 0 },
     { 1024, 768, 70, 75000, 1048, 1184, 1328,  771,  777,  806, 0, 0 },
     { 1024, 768, 75, 78750, 1040, 1136, 1312,  769,  772,  800, 1, 1 },
+    /* VESA CVT: the GTF one s3_gtf() makes needs 80.16 MHz, over the limit (#75) */
+    { 1280, 768, 60, 79500, 1344, 1472, 1664,  771,  778,  798, 0, 1 },
 };
 
 /* Pixel clock limits per bytes/pixel (§4): 80 MHz with one pixel a clock
