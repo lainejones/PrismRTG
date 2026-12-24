@@ -106,9 +106,11 @@ A screen opened with
 `SA_AutoScroll` and a size beyond its mode (a 1280x960 Workbench on a
 640x480 monitor, say) gets a bitmap of that size, and the card shows a
 mode-sized part of it; Intuition scrolls it when the pointer pushes an
-edge, as on the chipset. The board must be able to step rows by the
-larger pitch: the Cirrus family and the ZZ9000 can; a P96 card driver,
-the Z3660 or UAE's native board gets the mode's size instead.
+edge, as on the chipset, with dragging on or off. The board must be able to
+step rows by the larger pitch and have the memory: ScreenMode offers sizes
+up to the largest of the mode's shape that it takes. The Cirrus family and
+the ZZ9000 can; a P96 card driver, the Z3660 or UAE's native board gets the
+mode's size instead.
 
 ## Picasso96's screen sizes
 

@@ -304,6 +304,8 @@ struct ModeRec {
     UBYTE bpp;                   /* bytes per pixel: 1, 2, 3 or 4 */
     UWORD spanHalf;              /* SECONDMONITOR=SPAN: the width each board shows
                                     of this mode's twice as wide screen (0: none) */
+    UWORD maxW, maxH;            /* the largest screen the mode takes: the display
+                                    shows a part of it (MaxRasterWidth/Height) */
     char  name[DISPLAYNAMELEN];
     /* A DisplayInfoHandle normally points at a graphics.library record;
      * keep some zeroes around ours in case anything peeks inside. */
@@ -422,6 +424,53 @@ static BOOL mode_fits(struct PrismBoard *b, struct ModeRec *r, ULONG i, UBYTE bi
     return FALSE;
 }
 
+/* A screen of w x h, larger than the mode: can the board show a part of it
+ * (step rows by the bitmap's pitch), and does its memory hold it? Rounds the
+ * size up to what the bitmap gets. FALSE too for one the mode holds whole. */
+static BOOL big_screen(struct ModeRec *mr, ULONG *w, ULONG *h)
+{
+    struct PrismBoard *b = mr->card->b;
+    struct PrismMode m = mr->m;
+    ULONG rw = *w, rh = *h;
+
+    if (!rw || !rh || rw > 4096 || rh > 4096 || (rw <= m.width && rh <= m.height))
+        return FALSE;
+    if (rw < m.width) rw = m.width;
+    if (rh < m.height) rh = m.height;
+    rw = (rw + 7) & ~7UL;
+    m.pitchPixels = rw;
+    /* the driver sees the mode's own height (a ZZ9000 looks modes up by
+     * size); the whole bitmap's video memory is checked here */
+    if (rw * rh * mr->bpp > b->vramSize || !b->checkMode(b, &m) ||
+        (ULONG)m.bytesPerRow * rh > b->vramSize)
+        return FALSE;
+    *w = rw;
+    *h = rh;
+    return TRUE;
+}
+
+/* The size limits the display database gives for a mode. ScreenMode's
+ * preferences and Intuition cut a screen to them, so with the mode's own
+ * size there no Workbench could be larger. The largest size of the mode's
+ * shape that the board takes: every size within the limits then fits too,
+ * and no choice in ScreenMode sends the Workbench back to the chipset. */
+static void mode_limits(struct ModeRec *r)
+{
+    ULONG n, w, h;
+
+    r->maxW = r->m.width;
+    r->maxH = r->m.height;
+    for (n = 64; n > 8; n--) {                /* in eighths of the mode */
+        w = ((ULONG)r->m.width * n >> 3) & ~7UL;
+        h = (ULONG)r->m.height * n >> 3;
+        if (big_screen(r, &w, &h)) {
+            r->maxW = w;
+            r->maxH = h;
+            return;
+        }
+    }
+}
+
 static void build_modes(struct PrismCard *c)
 {
     struct CardState *cs = &cst[c->index];
@@ -449,6 +498,7 @@ static void build_modes(struct PrismCard *c)
         r->dimDepth = r->bpp == 4 ? 32 : bits;
         sprintf(r->name, "PRISM%s:%ux%u %ubit", c->index ? "2" : "", r->m.width, r->m.height,
                 r->bpp == 4 ? 32 : bits);
+        mode_limits(r);
         cs->nmodes++;
     }
 }
@@ -483,6 +533,8 @@ static void build_span_modes(void)
         r->m.width = 2 * m0->m.width;
         r->m.bytesPerRow = t.bytesPerRow;
         r->m.pitchPixels = 0;
+        r->maxW = r->m.width;                 /* scrolled to its half, no further */
+        r->maxH = r->m.height;
         r->spanHalf = m0->m.width;
         r->id = m0->id | SPAN_ID;
         sprintf(r->name, "PRISM:%ux%u %ubit span", r->m.width, r->m.height, r->bpp == 2 ? 16 : 8);
@@ -766,16 +818,28 @@ static ULONG scrolled_start(struct PBitMap *p)
     return p->vramOff;
 }
 
+/* A screen with Intuition's AUTOSCROLL flag (Workbench with ScreenMode's
+ * "AutoScroll"): Intuition keeps the mouse within the mode's size and, when
+ * it pushes an edge, moves the whole screen to a negative LeftEdge and
+ * TopEdge. It only does for a mode that says its screens can be dragged
+ * (scrolls_by_moving). */
+static BOOL intuition_scrolls(struct PScreen *ps)
+{
+    return ps->autoscroll && !ps->mode->spanHalf && ps->screen && (ps->screen->Flags & AUTOSCROLL);
+}
+
 /* An oversized screen follows the pointer: the displayed part moves so the
- * pointer stays inside it, as Intuition's autoscroll would (which never
- * engages here: the ViewPort it opened is the whole bitmap, so it sees
- * nothing to scroll). Lock held. TRUE when the display moved. */
+ * pointer stays inside it - or to where Intuition's own autoscroll has moved
+ * the screen (which never engages without its flag: the ViewPort it opened
+ * is the whole bitmap, and the mouse goes all over it). Lock held. TRUE when
+ * the display moved. */
 BOOL prism_autoscroll(struct PrismCard *c, WORD mx, WORD my)
 {
     struct CardState *cs = &cst[c->index];
     struct PScreen *ps = cs->shown;
     LONG rx, ry, maxx, maxy, w, h;
-    if (!ps || !ps->autoscroll || !cs->shownPbm || !cs->curMode || ps->mode->spanHalf)
+    if (!ps || !ps->autoscroll || !cs->shownPbm || !cs->curMode || ps->mode->spanHalf ||
+        !ps->screen)                      /* (Intuition is still opening it) */
         return FALSE;                     /* (a span screen's half stays put) */
     w = cs->curMode->m.width;
     h = cs->curMode->m.height;
@@ -783,10 +847,15 @@ BOOL prism_autoscroll(struct PrismCard *c, WORD mx, WORD my)
     ry = ps->ry;
     maxx = (LONG)ps->pbm->w - w;
     maxy = (LONG)ps->pbm->h - h;
-    if (mx >= rx + w) rx = mx - w + 1;
-    if (mx < rx) rx = mx;
-    if (my >= ry + h) ry = my - h + 1;
-    if (my < ry) ry = my;
+    if (intuition_scrolls(ps)) {
+        rx = -(LONG)ps->screen->LeftEdge;
+        ry = -(LONG)ps->screen->TopEdge;
+    } else {
+        if (mx >= rx + w) rx = mx - w + 1;
+        if (mx < rx) rx = mx;
+        if (my >= ry + h) ry = my - h + 1;
+        if (my < ry) ry = my;
+    }
     if (rx < 0) rx = 0;
     if (ry < 0) ry = 0;
     if (rx > maxx) rx = maxx < 0 ? 0 : maxx;
@@ -803,6 +872,18 @@ BOOL prism_autoscroll(struct PrismCard *c, WORD mx, WORD my)
         cs->shownPbm->bd->setDisplayStart(cs->shownPbm->bd, scrolled_start(cs->shownPbm));
     present_invalidate(c);
     return TRUE;
+}
+
+/* Is an oversized screen open (or being opened) in this mode? Then the mode
+ * says its screens can be dragged, DRAGGING= or not: Intuition's autoscroll
+ * asks for that. */
+static BOOL scrolls_by_moving(struct ModeRec *mr)
+{
+    struct PScreen *ps;
+    LOCK_QUIET();
+    for (ps = pscreens; ps && !(ps->mode == mr && ps->autoscroll && !mr->spanHalf); ps = ps->next) ;
+    UNLOCK();
+    return ps != NULL;
 }
 
 static struct PScreen *ps_by_screen(struct Screen *s);
@@ -1489,6 +1570,9 @@ static void update_display(void)
             pointer_on(&s->ViewPort, c);
             ptrOn = c;
         }
+        /* Intuition's autoscroll moved it: now, not at the next tick */
+        if (intuition_scrolls(ps) && prism_autoscroll(c, 0, 0))
+            pointerPending = 1;
     } else if (mir.s && s == mir.s) {
         if (changed[0] || ptrOn != &cards[0]) {
             pointer_on(&s->ViewPort, &cards[0]);
@@ -1772,7 +1856,7 @@ ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
         len = sizeof(u.di);
         qhdr(&u.di.Header, tag, r->id, len);
         u.di.PropertyFlags = DIPF_IS_WB | DIPF_IS_FOREIGN;
-        if (prefs.dragging) u.di.PropertyFlags |= DIPF_IS_DRAGGABLE;
+        if (prefs.dragging || scrolls_by_moving(r)) u.di.PropertyFlags |= DIPF_IS_DRAGGABLE;
         u.di.Resolution.x = PRISM_TICKS;
         u.di.Resolution.y = PRISM_TICKS;
         u.di.PixelSpeed = 35;
@@ -1788,8 +1872,8 @@ ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
         u.dm.MaxDepth = r->dimDepth;
         u.dm.MinRasterWidth = 16;
         u.dm.MinRasterHeight = 16;
-        u.dm.MaxRasterWidth = r->m.width;
-        u.dm.MaxRasterHeight = r->m.height;
+        u.dm.MaxRasterWidth = r->maxW;
+        u.dm.MaxRasterHeight = r->maxH;
         u.dm.Nominal.MaxX = r->m.width - 1;
         u.dm.Nominal.MaxY = r->m.height - 1;
         u.dm.MaxOScan = u.dm.VideoOScan = u.dm.TxtOScan = u.dm.StdOScan = u.dm.Nominal;
@@ -2085,6 +2169,7 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
 {
     struct ModeRec *mr = pending.mr;
     struct PScreen *ps;
+    BOOL big;
 
     if (!pending.task || pending.task != FindTask(NULL) || pending.ps || !mr)
         return NULL;
@@ -2095,23 +2180,28 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
      * old size with a new mode (800x600 on 1280x1024). Smaller than the
      * mode: the bitmap is the mode's size and the screen sits at its top
      * left, as on every other Prism screen the row size is the mode's.
-     * Larger (a scrolling screen) or deeper than the mode can show: the
-     * open fails here and Intuition falls back as for any mode it can't
-     * open. Passing it on would give the screen a planar chip RAM bitmap
-     * on a Prism mode, which nothing can show: the card is never told,
-     * and the monitor switch goes to the Amiga's own (black) video. */
-    if (w > mr->m.width || h > mr->m.height || depth > mr->maxDepth) {
+     * Larger: the display shows a part of it and follows the pointer, as
+     * for a program's own oversized screen (open_prism_screen). Larger than
+     * the board can take or deeper than the mode can show: the open fails
+     * here and Intuition falls back as for any mode it can't open. Passing
+     * it on would give the screen a planar chip RAM bitmap on a Prism mode,
+     * which nothing can show: the card is never told, and the monitor
+     * switch goes to the Amiga's own (black) video. */
+    big = !mr->spanHalf && big_screen(mr, &w, &h);
+    if ((!big && (w > mr->m.width || h > mr->m.height)) || depth > mr->maxDepth) {
         dbg("  refused: the mode is %ux%u, depth up to %u\n", mr->m.width, mr->m.height,
             mr->maxDepth);
         return PBM_REFUSED;
     }
-    w = mr->m.width;
-    h = mr->m.height;
+    if (!big) {
+        w = mr->m.width;
+        h = mr->m.height;
+    }
     if (!(ps = AllocVec(sizeof(*ps), MEMF_PUBLIC | MEMF_CLEAR)))
         return PBM_REFUSED;
     if (!(ps->pbm = pbm_new(mr->card, w, h, depth ? depth : 1, mr->m.format,
                             mr->bpp == 2 ? ps->penTab : NULL, TRUE, TRUE)) ||
-        ps->pbm->bpr != mr->m.bytesPerRow) {
+        (!big && ps->pbm->bpr != mr->m.bytesPerRow)) {
         pbm_free(ps->pbm);
         FreeVec(ps);
         return PBM_REFUSED;
@@ -2122,6 +2212,7 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
     ps->mode = mr;
     ps->depth = depth;
     ps->intuitionOwns = TRUE;
+    ps->autoscroll = big;
     span_place(ps);
     LOCK();
     ps->next = pscreens;
@@ -2236,21 +2327,11 @@ static struct Screen *open_prism_screen(struct ModeRec *mr, struct NewScreen *ns
     rw = tag_data(tags, ext, SA_Width, ns ? (ULONG)(WORD)ns->Width : (ULONG)STDSCREENWIDTH);
     rh = tag_data(tags, ext, SA_Height, ns ? (ULONG)(WORD)ns->Height : (ULONG)STDSCREENHEIGHT);
     if (tag_data(tags, ext, SA_AutoScroll, FALSE) && (LONG)rw > 0 && (LONG)rh > 0 &&
-        rw <= 4096 && rh <= 4096 && (rw > w || rh > h)) {
-        struct PrismMode m = mr->m;
-        if (rw < w) rw = w;
-        if (rh < h) rh = h;
-        rw = (rw + 7) & ~7UL;
-        m.pitchPixels = rw;
-        /* the driver sees the mode's own height (a ZZ9000 looks modes up by
-         * size); the whole bitmap's video memory is checked here */
-        if (mr->card->b->checkMode(mr->card->b, &m) &&
-            (ULONG)m.bytesPerRow * rh <= mr->card->b->vramSize) {
-            big = TRUE;
-            w = rw;
-            h = rh;
-            dbg("open: oversized %lux%lu on %s (autoscroll)\n", w, h, mr->name);
-        }
+        big_screen(mr, &rw, &rh)) {
+        big = TRUE;
+        w = rw;
+        h = rh;
+        dbg("open: oversized %lux%lu on %s (autoscroll)\n", w, h, mr->name);
     }
 
     /* Preferred: Intuition allocates the screen's bitmap itself and the
@@ -2485,7 +2566,9 @@ void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
         /* PrismD scrolls it from the pointer (prism_autoscroll); graphics
          * would rebuild a native view for it */
         struct CardState *cs = &cst[ps->mode->card->index];
-        if (cs->shown == ps && cs->shownPbm && !present_ready(ps->mode->card))
+        if (cs->shown == ps && intuition_scrolls(ps))
+            prism_autoscroll(ps->mode->card, 0, 0);
+        else if (cs->shown == ps && cs->shownPbm && !present_ready(ps->mode->card))
             cs->shownPbm->bd->setDisplayStart(cs->shownPbm->bd, scrolled_start(cs->shownPbm));
         UNLOCK();
         LEAVE();
