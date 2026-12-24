@@ -110,8 +110,8 @@ A screen opened with
 mode-sized part of it; Intuition scrolls it when the pointer pushes an
 edge, as on the chipset, with dragging on or off. The board must be able to
 step rows by the larger pitch and have the memory: ScreenMode offers sizes
-up to the largest of the mode's shape that it takes. The Cirrus family and
-the ZZ9000 can; a P96 card driver, the Z3660 or UAE's native board gets the
+up to the largest of the mode's shape that it takes. The Cirrus family, S3
+cards and the ZZ9000 can; a P96 card driver, the Z3660 or UAE's native board gets the
 mode's size instead.
 
 ## Picasso96's screen sizes

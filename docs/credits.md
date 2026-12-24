@@ -59,7 +59,12 @@ noted in every commit. With thanks to:
   off with `BOOTFLAG=` (#51); fixed text on Amiberry's S3 Trio64 and took the
   measurements behind the Trio64's text and lines on its drawing engine (#59);
   wrote the Trio64's hardware pointer (#60); and made the drawing engine work
-  on a real CyberVision 64 (#72, #73) and found its missing 1280x768 (#75).
+  on a real CyberVision 64 (#72, #73) and found its missing 1280x768 (#75);
+  and measured where the CyberVision 64 and the p96 pixel calls were behind
+  P96 (#74, #76).
+* **flype44** - a Workbench larger than its mode (#77), SGrab on deep screens
+  (#78), pen 0 around `DisplayBeep()` (#79), Low Res pointers and pointer hot
+  spots (#80), and `WaitBOVP()` for drivers that can wait (#82).
 * **LIV2** - found and fixed Viaduct's PC screen: a bitmap shallower than its
   PrismRTG friend is planar (#61); reported the Picasso II pointer colours, the
   software pointer flicker, and the software pointer that vanished while the
