@@ -3810,15 +3810,22 @@ static void mon2_tick(void)
  * 256-colour screen, else a cleared bitmap in VRAM on display. Any input
  * brings the picture back, and so does a mode change or the monitor switch.
  * While dark the board's display start and palette calls only take note:
- * a program flipping its buffers or cycling colours keeps it dark. */
+ * a program flipping its buffers or cycling colours keeps it dark.
+ *
+ * A program can put the monitor of one board to sleep too
+ * (CVideoCtrlTagList's SETVC_DPMSLevel, DPMSManager). That one is the
+ * program's: no input ends it (the release of its own hotkey would), only
+ * DPMS_ON, ARexx's WAKE, a mode change, the monitor switch, or another
+ * screen on display (the program's went, and perhaps the program too). */
 static volatile ULONG inputSeen;        /* key and mouse events, from the handler */
 static struct Interrupt idleInt;
 static struct MsgPort *idlePort;
 static struct IOStdReq *idleReq;
 static ULONG idleSecs, idleCount, powerPoll;
-static BOOL dark;
+static BOOL dark;                       /* PrismD's: POWERSAVE or ARexx's SLEEP */
 static struct PowerState {
     BOOL active, hw, wanted;
+    struct ViewPort *asked;              /* a program's: the screen on display then */
     ULONG want;                          /* the display start asked for while dark */
     struct PBitMap *black;
     void (*start)(struct PrismBoard *, ULONG);
@@ -3828,6 +3835,7 @@ static struct PowerState {
     void (*cursor)(struct PrismBoard *, BOOL);
 } pw[MAX_CARDS];
 static void power_wake(void);
+static void card_wake(UBYTE k);
 
 #define EDGE_PUSH 24                    /* mouse counts past the edge before it switches */
 static WORD edgePush;
@@ -3933,63 +3941,111 @@ static void dark_cursor(struct PrismBoard *b, BOOL on)
 static BOOL dark_mode(struct PrismBoard *b, struct PrismMode *m)
 {
     power_wake();
+    card_wake(pw_card(b));               /* a program's */
     return b->setMode(b, m);
 }
 static void dark_switch(struct PrismBoard *b, BOOL rtg)
 {
     power_wake();
+    card_wake(pw_card(b));
     b->setSwitch(b, rtg);
+}
+
+/* board k goes dark if it shows a picture; a dark one takes the new level
+ * (lock held) */
+static BOOL card_dark(UBYTE k, UBYTE level)
+{
+    static const UBYTE black[256 * 3];
+    struct CardState *cs = &cst[k];
+    struct PrismBoard *B = cards[k].b;
+    struct PowerState *s = &pw[k];
+    if (s->active) {
+        if (s->hw)
+            B->setPower(B, level);
+        return TRUE;
+    }
+    memset(s, 0, sizeof(*s));
+    if (!cs->rtgOn || !cs->curMode || !cs->shownPbm || cs->testPbm)
+        return FALSE;
+    if (B->waitBlit)
+        B->waitBlit(B);
+    if (B->setPower) {
+        B->setPower(B, level);
+        s->hw = TRUE;
+    } else if (cs->shownPbm->bpp == 1) {
+        B->setPalette(B, 0, 256, black);
+    } else if (!(B->flags & (PBF_SHADOW | PBF_PRESENT))) {
+        struct PBitMap *p = pbm_new(&cards[k], cs->shownPbm->w, cs->curMode->m.height,
+                                    cs->shownPbm->depth, cs->shownPbm->fmt, NULL, TRUE, TRUE);
+        if (!p || !p->inVram || p->bpr != cs->shownPbm->bpr) {
+            dbg("power: no black bitmap for card %ld - left on\n", (LONG)k);
+            if (p)
+                pbm_free(p);
+            return FALSE;
+        }
+        p->locks++;                      /* VRAM paging leaves it where it is */
+        s->black = p;
+        B->setDisplayStart(B, p->vramOff);
+    } else
+        return FALSE;                      /* a 16/32-bit shadow board: left on */
+    if ((B->flags & PBF_HW_CURSOR) && B->cursorShow)
+        B->cursorShow(B, FALSE);
+    s->start = B->setDisplayStart;   B->setDisplayStart = dark_start;
+    s->palette = B->setPalette;      B->setPalette = dark_palette;
+    s->mode = B->setMode;            B->setMode = dark_mode;
+    s->sw = B->setSwitch;            B->setSwitch = dark_switch;
+    s->cursor = B->cursorShow;
+    if (B->cursorShow)
+        B->cursorShow = dark_cursor;
+    s->active = TRUE;
+    dbg("power: card %ld dark (%s)\n", (LONG)k, s->hw ? "board" : s->black ? "black bitmap" : "black palette");
+    return TRUE;
 }
 
 /* every board showing a picture goes dark (lock held) */
 static void power_dark(void)
 {
-    static const UBYTE black[256 * 3];
     UBYTE k;
-    for (k = 0; k < ncards; k++) {
-        struct CardState *cs = &cst[k];
-        struct PrismBoard *B = cards[k].b;
-        struct PowerState *s = &pw[k];
-        memset(s, 0, sizeof(*s));
-        if (!cs->rtgOn || !cs->curMode || !cs->shownPbm || cs->testPbm)
-            continue;
-        if (B->waitBlit)
-            B->waitBlit(B);
-        if (B->setPower) {
-            B->setPower(B, 4);
-            s->hw = TRUE;
-        } else if (cs->shownPbm->bpp == 1) {
-            B->setPalette(B, 0, 256, black);
-        } else if (!(B->flags & (PBF_SHADOW | PBF_PRESENT))) {
-            struct PBitMap *p = pbm_new(&cards[k], cs->shownPbm->w, cs->curMode->m.height,
-                                        cs->shownPbm->depth, cs->shownPbm->fmt, NULL, TRUE, TRUE);
-            if (!p || !p->inVram || p->bpr != cs->shownPbm->bpr) {
-                dbg("power: no black bitmap for card %ld - left on\n", (LONG)k);
-                if (p)
-                    pbm_free(p);
-                continue;
-            }
-            p->locks++;                      /* VRAM paging leaves it where it is */
-            s->black = p;
-            B->setDisplayStart(B, p->vramOff);
-        } else
-            continue;                         /* a 16/32-bit shadow board: left on */
-        if ((B->flags & PBF_HW_CURSOR) && B->cursorShow)
-            B->cursorShow(B, FALSE);
-        s->start = B->setDisplayStart;   B->setDisplayStart = dark_start;
-        s->palette = B->setPalette;      B->setPalette = dark_palette;
-        s->mode = B->setMode;            B->setMode = dark_mode;
-        s->sw = B->setSwitch;            B->setSwitch = dark_switch;
-        s->cursor = B->cursorShow;
-        if (B->cursorShow)
-            B->cursorShow = dark_cursor;
-        s->active = TRUE;
-        dbg("power: card %ld dark (%s)\n", (LONG)k, s->hw ? "board" : s->black ? "black bitmap" : "black palette");
-    }
+    for (k = 0; k < ncards; k++)
+        if (!pw[k].asked)                    /* a program's keeps its level */
+            card_dark(k, 4);
     dark = TRUE;                             /* until the next input, even if no board could */
 }
 
-/* the pictures back (lock held) */
+/* board k's picture back (lock held) */
+static void card_wake(UBYTE k)
+{
+    struct CardState *cs = &cst[k];
+    struct PrismBoard *B = cards[k].b;
+    struct PowerState *s = &pw[k];
+    if (!s->active)
+        return;
+    s->active = FALSE;
+    s->asked = NULL;
+    B->setDisplayStart = s->start;
+    B->setPalette = s->palette;
+    B->setMode = s->mode;
+    B->setSwitch = s->sw;
+    B->cursorShow = s->cursor;
+    if (s->hw)
+        B->setPower(B, 0);
+    if (s->wanted)
+        B->setDisplayStart(B, s->want);
+    else if (s->black && cs->shownPbm && cs->shownPbm->inVram)
+        B->setDisplayStart(B, scrolled_start(cs->shownPbm));
+    if (s->black) {
+        s->black->locks--;
+        pbm_free(s->black);
+        s->black = NULL;
+    }
+    if (cs->shownVP)
+        push_palette(cs->shownVP);
+    if (ptrOn == &cards[k] && cs->shownVP)
+        pointer_on(cs->shownVP, &cards[k]);
+    dbg("power: card %ld back on\n", (LONG)k);
+}
+
+/* the pictures back, but for a board a program darkened (lock held) */
 static void power_wake(void)
 {
     ULONG secs, micros;
@@ -4001,35 +4057,16 @@ static void power_wake(void)
      * program's mode change: no going dark again a second later) */
     CurrentTime(&secs, &micros);
     idleSecs = secs;
-    for (k = 0; k < ncards; k++) {
-        struct CardState *cs = &cst[k];
-        struct PrismBoard *B = cards[k].b;
-        struct PowerState *s = &pw[k];
-        if (!s->active)
-            continue;
-        s->active = FALSE;
-        B->setDisplayStart = s->start;
-        B->setPalette = s->palette;
-        B->setMode = s->mode;
-        B->setSwitch = s->sw;
-        B->cursorShow = s->cursor;
-        if (s->hw)
-            B->setPower(B, 0);
-        if (s->wanted)
-            B->setDisplayStart(B, s->want);
-        else if (s->black && cs->shownPbm && cs->shownPbm->inVram)
-            B->setDisplayStart(B, scrolled_start(cs->shownPbm));
-        if (s->black) {
-            s->black->locks--;
-            pbm_free(s->black);
-            s->black = NULL;
-        }
-        if (cs->shownVP)
-            push_palette(cs->shownVP);
-        if (ptrOn == &cards[k] && cs->shownVP)
-            pointer_on(cs->shownVP, &cards[k]);
-        dbg("power: card %ld back on\n", (LONG)k);
-    }
+    for (k = 0; k < ncards; k++)
+        if (!pw[k].asked)
+            card_wake(k);
+}
+
+/* DPMS_ON and WAKE: whoever darkened board k (lock held) */
+static void power_on(UBYTE k)
+{
+    power_wake();
+    card_wake(k);
 }
 
 static void power_init(void)
@@ -4059,8 +4096,10 @@ static void power_init(void)
 
 static void power_quit(void)
 {
+    UBYTE k;
     LOCK_QUIET();
-    power_wake();
+    for (k = 0; k < ncards; k++)
+        power_on(k);
     UNLOCK();
     if (!idleReq)
         return;
@@ -4077,6 +4116,14 @@ static void power_quit(void)
 static void power_tick(void)
 {
     ULONG secs, micros;
+    UBYTE k;
+    for (k = 0; k < ncards; k++)
+        if (pw[k].asked && pw[k].asked != cst[k].shownVP) {
+            LOCK_QUIET();
+            if (pw[k].asked && pw[k].asked != cst[k].shownVP)
+                card_wake(k);
+            UNLOCK();
+        }
     if (inputSeen != idleCount) {
         idleCount = inputSeen;
         CurrentTime(&secs, &micros);
@@ -4559,16 +4606,37 @@ void prism_test_stop(void)
 
 void prism_sleep(BOOL on)
 {
+    UBYTE k;
     LOCK();
     if (on)
         power_dark();
     else
-        power_wake();
+        for (k = 0; k < ncards; k++)
+            power_on(k);
+    UNLOCK();
+}
+
+void prism_dpms(struct ViewPort *vp, UBYTE level)
+{
+    struct PScreen *ps;
+    UBYTE k;
+    LOCK();
+    if ((ps = ps_by_vp(vp))) {
+        k = ps->mode->card->index;
+        if (!level)
+            power_on(k);
+        else if (cst[k].shownVP && card_dark(k, level))
+            pw[k].asked = cst[k].shownVP;
+    }
     UNLOCK();
 }
 
 BOOL prism_is_dark(void)
 {
+    UBYTE k;
+    for (k = 0; k < ncards; k++)
+        if (pw[k].asked)
+            return TRUE;
     return dark;
 }
 

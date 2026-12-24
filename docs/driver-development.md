@@ -322,7 +322,9 @@ stand down and nothing a driver does changes.
   1.1 beta 8): 0 on, 1 picture off with the syncs running, 2 standby
   (HSYNC off), 3 suspend (VSYNC off), 4 off (both). A board that can only
   blank treats 2-4 as 1. PrismD calls it with the lock held and no blit
-  running, 4 when the idle time runs out and 0 on the next input; while
+  running, 4 when the idle time runs out and 0 on the next input, or the
+  level a program asks for (`SETVC_DPMSLevel`: 2, 3 or 4, one after the
+  other without a 0 between); while
   dark it keeps the board's `setDisplayStart` and `setPalette` calls to
   itself and wakes the board before any `setMode` or `setSwitch`. Leave it
   NULL unless the hardware really blanks: PrismD then shows a black palette
