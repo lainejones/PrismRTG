@@ -2563,6 +2563,28 @@ void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
     LEAVE();
 }
 
+static APTR o_WaitBOVP;
+
+/* WaitBOVP(vp a0): the vertical blank of the board that shows a Prism
+ * screen; graphics looks at the chipset's beam, and returned at once. Not
+ * with the lock held - a program calls this every frame, and nobody else
+ * would get to draw - so only on a board that can wait without it. */
+void P_WaitBOVP(struct ViewPort *vp __asm("a0"))
+{
+    struct PrismBoard *b = NULL;
+    struct PScreen *ps;
+    ENTER();
+    LOCK_QUIET();
+    if ((ps = ps_by_vp(vp)))
+        b = ps->mode->card->b;
+    UNLOCK();
+    if (b && (b->flags & PBF_VBLANK_FREE) && b->waitVBlank)
+        b->waitVBlank(b);
+    else
+        c_a0(o_WaitBOVP, GfxBase, vp);
+    LEAVE();
+}
+
 /* CloseWindow(w a0): a video layer (cgxvideo.library) attached to it must
  * not be composed from a freed window: its PIP record leaves the list now
  * (the layer's handle keeps the record; DetachVLayer frees it). */
@@ -2642,6 +2664,7 @@ LONG h_ChangeVPBitMap(struct Regs *r)
     struct DBufInfo *db = (struct DBufInfo *)r->a[2];
     struct PScreen *ps;
     struct PBitMap *p;
+    struct PrismBoard *b = NULL;
 
     LOCK();
     ps = ps_by_vp(vp);
@@ -2653,9 +2676,15 @@ LONG h_ChangeVPBitMap(struct Regs *r)
     if (vp->RasInfo)
         vp->RasInfo->BitMap = bm;
     ps->front = (p == ps->pbm) ? NULL : p;
-    if (ps == cst[ps->mode->card->index].shown && show_pbm(p) && p->bd->waitVBlank)
-        p->bd->waitVBlank(p->bd);
+    if (ps == cst[ps->mode->card->index].shown && show_pbm(p) && p->bd->waitVBlank) {
+        if (p->bd->flags & PBF_VBLANK_FREE)
+            b = p->bd;                   /* others can draw meanwhile */
+        else
+            p->bd->waitVBlank(p->bd);
+    }
     UNLOCK();
+    if (b)
+        b->waitVBlank(b);
     if (db) {
         if (db->dbi_DispMessage.mn_ReplyPort)
             ReplyMsg(&db->dbi_DispMessage);
@@ -3140,7 +3169,7 @@ static ULONG P_TimedDisplayAlert(ULONG num __asm("d0"), UBYTE *str __asm("a0"),
 
 /* stubs.S: P_X, on a stack of PrismD's when the caller's is nearly used up */
 extern void low_GetDisplayInfoData(void), low_MakeVPort(void), low_MrgCop(void), low_LoadView(void), low_SetRGB32(void), low_LoadRGB32(void),
-    low_SetRGB4(void), low_LoadRGB4(void), low_OpenScreenTagList(void), low_OpenScreen(void), low_ScrollVPort(void), low_CloseWindow(void), low_CloseScreen(void);
+    low_SetRGB4(void), low_LoadRGB4(void), low_OpenScreenTagList(void), low_OpenScreen(void), low_ScrollVPort(void), low_WaitBOVP(void), low_CloseWindow(void), low_CloseScreen(void);
 
 static struct Patch patches[] = {
     GFX_T(BltBitMap,             0x01e),
@@ -3196,6 +3225,7 @@ static struct Patch patches[] = {
     { (struct Library **)&IntuitionBase, -0x264, (APTR)low_OpenScreenTagList, &o_OpenScreenTagList },
     { (struct Library **)&IntuitionBase, -0x0c6, (APTR)low_OpenScreen,   &o_OpenScreen },
     { (struct Library **)&GfxBase,       -0x24c, (APTR)low_ScrollVPort,  &o_ScrollVPort },
+    { (struct Library **)&GfxBase,       -0x192, (APTR)low_WaitBOVP,     &o_WaitBOVP },
     { (struct Library **)&IntuitionBase, -0x048, (APTR)low_CloseWindow,  &o_CloseWindow },
     { (struct Library **)&IntuitionBase, -0x042, (APTR)low_CloseScreen,  &o_CloseScreen },
     { (struct Library **)&IntuitionBase, -0x05a, (APTR)P_DisplayAlert, &o_DisplayAlert },

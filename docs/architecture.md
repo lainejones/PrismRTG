@@ -79,7 +79,8 @@ PrismD patches these library vectors (the `patches[]` table in prismd.c):
   `NextDisplayInfo`, `GetDisplayInfoData`, `ModeNotAvailable` - the
   display database answers for the PRISM modes; `MakeVPort`, `MrgCop`,
   `LoadView`, `ScrollVPort` - a view with a PRISM screen is shown by the
-  card instead of the Copper; `LoadRGB4`, `LoadRGB32`, `SetRGB4`,
+  card instead of the Copper; `WaitBOVP` - waits for the vertical blank of a
+  PRISM screen's board, if that can (`PBF_VBLANK_FREE`); `LoadRGB4`, `LoadRGB32`, `SetRGB4`,
   `SetRGB32` - palettes go to the board (through the gamma curve).
 * **intuition.library**: `OpenScreen`, `OpenScreenTagList`,
   `CloseScreen` - a screen on a PRISM mode gets a bitmap in VRAM, and
