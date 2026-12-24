@@ -140,6 +140,7 @@ _low_\name:
         LOWP OpenScreenTagList, 6000
         LOWP OpenScreen, 6000
         LOWP ScrollVPort
+        LOWP WaitBOVP
         LOWP CloseWindow
         LOWP CloseScreen
 
