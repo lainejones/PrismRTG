@@ -920,7 +920,7 @@ static BOOL ge_idle(struct PrismBoard *b)
  * that finds its FIFO full (the V+ and later hold the bus instead), so a
  * write with no entry known to be free waits for one. Out of line:
  * inlined at every write it made the driver 9 KB bigger. */
-[[gnu::noinline]] static void ge_w(struct PrismBoard *b, UWORD port, UWORD v)
+static __attribute__((noinline)) void ge_w(struct PrismBoard *b, UWORD port, UWORD v)
 {
     struct S3Priv *p = b->priv;
 
