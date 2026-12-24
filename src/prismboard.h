@@ -79,6 +79,7 @@ struct PrismMode {
 #define PBF_BANKED        (1UL << 9)  /* CalculateMemory may remap every byte */
 #define PBF_PRESENT       (1UL << 10) /* device holds composed, not source pixels */
 #define PBF_REINIT        (1UL << 11) /* release shadow VRAM before setMode */
+#define PBF_ROW_ALIGN     (1UL << 12) /* bitmaps start at a multiple of their row length */
 
 struct PrismOps;
 struct PrismOverlay;                /* defined after the board: its overlay hooks take it */

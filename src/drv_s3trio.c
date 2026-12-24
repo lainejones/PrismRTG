@@ -143,6 +143,8 @@ static struct Library *OpenPciBase;
 #define GM_MISC    0xe000
 #define MIX_COLOUR 0x27             /* the foreground colour, as it is    */
 #define MIX_VRAM   0x67             /* display memory, as it is           */
+#define MIX_SRC_VRAM 0x60           /* display memory, with a mix below   */
+#define MIX_INVERT 0x20             /* the destination inverted           */
 #define BMIX_COLOUR 0x07            /* the background colour, as it is    */
 #define BMIX_KEEP  0x03             /* the destination left alone         */
 #define PIX_MONO   0x0080           /* GM_PIXCNTL: CPU bits pick the mix  */
@@ -1056,9 +1058,9 @@ static enum PrismResult s3_fill(struct PrismBoard *b, const struct PrismSurface 
     return ge_idle(b) ? PR_DONE : PR_FAILED;
 }
 
-static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface *s,
-                                const struct PrismSurface *d, UWORD sx, UWORD sy,
-                                UWORD dx, UWORD dy, UWORD w, UWORD h)
+static enum PrismResult s3_blt(struct PrismBoard *b, const struct PrismSurface *s,
+                               const struct PrismSurface *d, UWORD sx, UWORD sy,
+                               UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mix)
 {
     struct S3Priv *p = b->priv;
     ULONG sox, soy, dox, doy;
@@ -1078,7 +1080,7 @@ static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface 
         sox += w - 1;  dox += w - 1;
         soy += h - 1;  doy += h - 1;
     }
-    ge_mix(b, p, MIX_VRAM);
+    ge_mix(b, p, mix);
     ge_w(b, GE_CUR_X, sox);
     ge_w(b, GE_CUR_Y, soy);
     ge_w(b, GE_DEST_X, dox);
@@ -1086,6 +1088,45 @@ static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface 
     ge_w(b, GE_MAJ_CNT, w - 1);
     ge_w(b, GE_MULTI, GM_MIN_CNT | (h - 1));
     if (!ge_cmd(b, cmd))
+        return PR_DECLINED;
+    return ge_idle(b) ? PR_DONE : PR_FAILED;
+}
+
+static enum PrismResult s3_copy(struct PrismBoard *b, const struct PrismSurface *s,
+                                const struct PrismSurface *d, UWORD sx, UWORD sy,
+                                UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    return s3_blt(b, s, d, sx, sy, dx, dy, w, h, MIX_VRAM);
+}
+
+/* A minterm blit: the engine's mixes are all 16 operations on source and
+ * destination, numbered its own way (§8). NOT destination reads no
+ * source: a fill with that mix. */
+static enum PrismResult s3_rop(struct PrismBoard *b, const struct PrismSurface *s,
+                               const struct PrismSurface *d, UWORD sx, UWORD sy,
+                               UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE mt)
+{
+    static const UBYTE mixes[16] = {     /* by minterm >> 4: 8 = S&D, 4 = S&~D, 2 = ~S&D, 1 = ~S&~D */
+        0x1, 0xf, 0xe, 0x4,  0xd, 0x0, 0x5, 0x8,  0xc, 0x6, 0x3, 0x9,  0x7, 0xa, 0xb, 0x2
+    };
+    struct S3Priv *p = b->priv;
+    ULONG ox, oy;
+
+    mt >>= 4;
+    if (mt != 5)
+        return s3_blt(b, s, d, sx, sy, dx, dy, w, h, MIX_SRC_VRAM | mixes[mt]);
+    if ((b->flags & PBF_ACCEL_BROKEN) || !ge_origin(d, dx, dy, w, h, &ox, &oy))
+        return PR_DECLINED;
+    if (!ge_idle(b))
+        return PR_DECLINED;
+    if (!ge_format(b, d->pitch, d->bpp))
+        return PR_DECLINED;
+    ge_mix(b, p, MIX_INVERT);
+    ge_w(b, GE_CUR_X, ox);
+    ge_w(b, GE_CUR_Y, oy);
+    ge_w(b, GE_MAJ_CNT, w - 1);
+    ge_w(b, GE_MULTI, GM_MIN_CNT | (h - 1));
+    if (!ge_cmd(b, CMD_FILL | CMD_XPOS | CMD_YPOS))
         return PR_DECLINED;
     return ge_idle(b) ? PR_DONE : PR_FAILED;
 }
@@ -1189,7 +1230,8 @@ static enum PrismResult s3_expand(struct PrismBoard *b, const struct PrismSurfac
 }
 
 static const struct PrismOps s3_ops = {
-    .fill = s3_fill, .copy = s3_copy, .expand = s3_expand, .line = s3_line
+    .fill = s3_fill, .copy = s3_copy, .expand = s3_expand, .line = s3_line,
+    .rop = s3_rop
 };
 
 /* ---- the ViRGE's drawing engine (§9.4) ------------------------------------
@@ -1601,7 +1643,9 @@ static BOOL s3_init(struct PrismBoard *b, const struct S3Chip *chip, ULONG memSi
     /* pixels in PC byte order (§3.4) */
     b->formats   = PF_BIT(PF_CLUT8) | PF_BIT(PF_RGB565LE) | PF_BIT(PF_RGB555LE) | PF_BIT(PF_BGRA32);
     if (p->chip == CHIP_TRIO64) {
-        b->flags    = PBF_BLIT_32;
+        /* the engine sees all of VRAM as one bitmap: a rectangle that runs
+         * over the end of its rows is not one for it (ge_origin) */
+        b->flags    = PBF_BLIT_32 | PBF_ROW_ALIGN;
         b->ops      = &s3_ops;
         b->waitBlit = s3_WaitBlit;
     } else {

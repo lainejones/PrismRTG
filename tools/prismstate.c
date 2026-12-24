@@ -24,7 +24,7 @@ struct GfxBase *GfxBase;
 static void board_lines(const char *what, ULONG f, ULONG h)
 {
     static const char *const fn[] = { "", "", "", "hardware-pointer", "", "blitter-32bit",
-        "shadow", "ACCEL-BROKEN", "blitter-off", "banked", "composed", "reinit" };
+        "shadow", "ACCEL-BROKEN", "blitter-off", "banked", "composed", "reinit", "row-aligned" };
     int i;
     printf("%sBoard flags $%04lx:", what, (unsigned long)f);
     for (i = 0; i < (int)(sizeof(fn) / sizeof(fn[0])); i++)

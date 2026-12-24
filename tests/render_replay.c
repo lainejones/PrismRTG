@@ -15,6 +15,9 @@ enum PrismResult pbm_hw_fill(struct PBitMap *p,UBYTE b,UWORD x,UWORD y,UWORD w,U
 { (void)w;(void)h;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;if(b==3)hw_fill_colour=c;return outcome; }
 enum PrismResult pbm_hw_copy(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h)
 { (void)s;(void)sx;(void)sy;(void)w;(void)h;d->pix[dy*d->bpr+dx*d->bpp]=0xee;hw_calls++;return outcome; }
+/* no card here: render.c inverts by itself */
+BOOL pbm_invert(struct PBitMap *p,WORD x,WORD y,WORD w,WORD h)
+{ return FALSE; }
 enum PrismResult pbm_hw_rop(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt)
 { (void)s;(void)d;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mt;return PR_DECLINED; } /* the CPU path is what this test replays */
 enum PrismResult pbm_hw_line(struct PBitMap *p,WORD x,WORD y,WORD dx,WORD dy,ULONG c)

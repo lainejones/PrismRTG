@@ -618,7 +618,9 @@ reject:
         return -1;
     for (i = 0; i <= cs->nblk; i++) {
         ULONG end = (i < cs->nblk) ? cs->blk[i].off : B->vramSize;
-        if (end - pos >= size) {
+        if ((B->flags & PBF_ROW_ALIGN) && pitch)
+            pos = (pos + pitch - 1) / pitch * pitch;
+        if (pos <= end && end - pos >= size) {
             for (j = cs->nblk; j > i; j--)
                 cs->blk[j] = cs->blk[j - 1];
             cs->blk[i].off = pos;
