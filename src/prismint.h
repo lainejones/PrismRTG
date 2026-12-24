@@ -462,6 +462,8 @@ extern ULONG rgbRow[4096 + 8];
 #define PRISM_ROWBUF ((UBYTE *)rgbRow)
 /* cgx.c: a row of RGB bytes into a 15 to 32-bit format */
 BOOL row_from_rgb(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n);
+/* ... and a row of any bitmap into RGB bytes, db a pixel (a fourth is 0) */
+void row_to_rgb(struct PBitMap *p, const UBYTE *row, UBYTE db, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n);
 
 /* 16-bit pixel for an 8-bit R,G,B, as the 68k stores it. */
 static inline UWORD rgb16(UBYTE fmt, UBYTE r, UBYTE g, UBYTE b)

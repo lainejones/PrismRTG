@@ -317,6 +317,39 @@ static void row_rgb(struct PBitMap *p, const UBYTE *vram, ULONG *out, WORD n)
     for (x = 0; x < n; x++) out[x] = pf_get(p->fmt, raw + x * b);
 }
 
+void row_to_rgb(struct PBitMap *p, const UBYTE *row, UBYTE db, UBYTE ro, UBYTE go, UBYTE bo,
+                UBYTE *d, WORD n)
+{
+    const ULONG *c = rgbRow;
+    WORD x, m;
+
+    for (; n > 0; n -= m, row += (ULONG)m * p->bpp) {
+        m = n > 4096 ? 4096 : n;
+        row_rgb(p, row, rgbRow, m);
+        if (db == 4 && ro == 1 && bo == 3) {   /* 0x00RRGGBB is already its layout */
+            CopyMem((APTR)c, d, (ULONG)m * 4);
+            d += (ULONG)m * 4;
+        } else if (db == 4 && !((ULONG)d & 3)) {
+            /* a long a pixel: R,G,B,0 or B,G,R,0 or 0,B,G,R */
+            ULONG *l = (ULONG *)d, v;
+            if (!ro)
+                for (x = 0; x < m; x++) l[x] = c[x] << 8;
+            else if (ro == 2)
+                for (x = 0; x < m; x++) { v = c[x]; l[x] = (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00); }
+            else
+                for (x = 0; x < m; x++) { v = c[x]; l[x] = ((v & 0xff) << 16) | (v & 0xff00) | (v >> 16); }
+            d += (ULONG)m * 4;
+        } else {
+            UBYTE ao = db == 4 ? 6 - ro - go - bo : 0;
+            for (x = 0; x < m; x++, d += db) {
+                ULONG v = c[x];
+                d[ao] = 0;                       /* (3 bytes: written over) */
+                d[ro] = v >> 16; d[go] = v >> 8; d[bo] = v;
+            }
+        }
+    }
+}
+
 static void read_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                     WORD ox, WORD oy, void *ctx)
 {

@@ -582,6 +582,8 @@ static void rd_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 {
     struct ArrCtx *a = ctx;
     WORD y, x, n = bx1 - bx0 + 1;
+    UBYTE ro = 0, go = 0, bo = 0;
+    BOOL bytes = !a->tci && rgbf_bytes(a->fmt, &ro, &go, &bo);
 
     for (y = by0; y <= by1; y++) {
         LONG drow = a->sy + (y - oy - a->dy), dcol = a->sx + (bx0 - ox - a->dx);
@@ -603,6 +605,8 @@ static void rd_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
             else if (a->fmt == RGBFB_CLUT)
                 for (x = 0; x < n; x++, s += p->bpp)
                     d[x] = p->bpp == 1 ? *s : pen_nearest(p->rgbTab, pf_get(p->fmt, s));
+            else if (bytes)
+                row_to_rgb(p, s, a->bpp, ro, go, bo, d, n);
             else
                 for (x = 0; x < n; x++, s += p->bpp, d += a->bpp)
                     put_rgbf(a->fmt, get_pbm(p, s), d);

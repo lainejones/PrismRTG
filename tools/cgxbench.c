@@ -62,7 +62,8 @@ static ULONG fnv(ULONG h, const UBYTE *p, ULONG n)
     return h;
 }
 
-/* p96WritePixelArray, called at its offset: no P96 headers needed */
+/* p96WritePixelArray (-102) and p96ReadPixelArray (-108), called at their
+ * offsets: no P96 headers needed */
 struct P96Array { APTR mem; WORD mod, pad; ULONG fmt; };
 static void p96_write(struct P96Array *ri, UWORD sx, UWORD sy, struct RastPort *r,
                       UWORD dx, UWORD dy, UWORD w, UWORD h)
@@ -73,6 +74,17 @@ static void p96_write(struct P96Array *ri, UWORD sx, UWORD sy, struct RastPort *
     register ULONG d0 __asm("d0") = sx, d1 __asm("d1") = sy, d2 __asm("d2") = dx, d3 __asm("d3") = dy,
                    d4 __asm("d4") = w, d5 __asm("d5") = h;
     __asm volatile ("jsr a6@(-102)" : "+r"(a0), "+r"(a1), "+r"(d0), "+r"(d1)
+                    : "r"(a6), "r"(d2), "r"(d3), "r"(d4), "r"(d5) : "cc", "memory");
+}
+static void p96_read(struct P96Array *ri, UWORD sx, UWORD sy, struct RastPort *r,
+                      UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    register struct Library *a6 __asm("a6") = P96Base;
+    register struct P96Array *a0 __asm("a0") = ri;
+    register struct RastPort *a1 __asm("a1") = r;
+    register ULONG d0 __asm("d0") = sx, d1 __asm("d1") = sy, d2 __asm("d2") = dx, d3 __asm("d3") = dy,
+                   d4 __asm("d4") = w, d5 __asm("d5") = h;
+    __asm volatile ("jsr a6@(-108)" : "+r"(a0), "+r"(a1), "+r"(d0), "+r"(d1)
                     : "r"(a6), "r"(d2), "r"(d3), "r"(d4), "r"(d5) : "cc", "memory");
 }
 /* RGBFB_R8G8B8, B8G8R8, A8R8G8B8, A8B8G8R8, R8G8B8A8, B8G8R8A8, CLUT */
@@ -89,6 +101,7 @@ static UBYTE wfmt, sfmt;
 static ULONG wmod;
 static void t_write(LONG i)  { WritePixelArray(img, 0, 0, wmod, rp, 10 + (i & 3), 10, IW, IH, wfmt); }
 static void t_p96(LONG i)    { p96_write(&pa, 0, 0, rp, 10 + (i & 3), 10, IW, IH); }
+static void t_p96r(LONG i)   { p96_read(&pa, 0, 0, rp, 10 + (i & 3), 10, IW, IH); }
 static void t_read(LONG i)   { ReadPixelArray(buf, 0, 0, wmod, rp, 10 + (i & 3), 10, IW, IH, wfmt); }
 static void t_scale(LONG i)  { ScalePixelArray(img, SW, SH, SW * (sfmt == RECTFMT_RGB ? 3 : 4), rp, 10, 10, SW * 2, SH * 2, sfmt); }
 
@@ -166,6 +179,16 @@ static ULONG verify(struct RastPort *r, BOOL show)
             p96_write(&pa, 3, 2, r, 5 + k * 33, 9 + k * 23, 58, 43);
             sprintf(name, "p96 write %s", pnames[k]);
             STEP(name);
+        }
+        pa.mem = buf;
+        for (k = 0; k < 7; k++) {
+            pa.mod = 300 * pbpp[k]; pa.fmt = pfmts[k];
+            memset(buf, 0xa5, 300 * 4 * 220);
+            /* (pens: the nearest of 256 for every pixel, a small piece) */
+            p96_read(&pa, 1, 1, r, 3, 2, k == 6 ? 29 : 290, k == 6 ? 21 : 210);
+            h = fnv(2166136261UL, buf, 300UL * pbpp[k] * 220);
+            all = fnv(all, (UBYTE *)&h, 4);
+            if (show) printf("    p96 read %-11s %08lx\n", pnames[k], (unsigned long)h);
         }
     }
     return all;
@@ -249,6 +272,12 @@ static void one_depth(LONG depth, BOOL doVerify, BOOL doBench)
                 pa.mem = img; pa.mod = IW * pbpp[k]; pa.fmt = pfmts[k];
                 sprintf(n, "p96WritePixelArray %s", pnames[k]);
                 run(n, t_p96, IW * IH);
+            }
+            for (k = 0; P96Base && k < 6; k++) {
+                char n[40];
+                pa.mem = buf; pa.mod = IW * pbpp[k]; pa.fmt = pfmts[k];
+                sprintf(n, "p96ReadPixelArray %s", pnames[k]);
+                run(n, t_p96r, IW * IH);
             }
         }
     }
