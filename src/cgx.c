@@ -17,6 +17,7 @@
 #include <exec/memory.h>
 #include <exec/libraries.h>
 #include <exec/execbase.h>
+#include <exec/semaphores.h>
 #include <graphics/gfx.h>
 #include <graphics/rastport.h>
 #include <graphics/clip.h>
@@ -42,6 +43,12 @@ extern struct Library *UtilityBase;
 static struct Library *cgxBase;
 static char libName[] = "cybergraphics.library";
 static char libId[] = "cybergraphics.library 43.0 (13.10.2026) Prism";
+
+/* A public semaphore with the library's name, there as long as the library
+ * is: some programs look for it instead of opening the library (SGrab 1.22,
+ * which else refuses every screen deeper than 8 bits). */
+static struct SignalSemaphore cgxSem;
+static BOOL cgxSemAdded;
 
 /* ---- call log --------------------------------------------------------- */
 
@@ -1299,6 +1306,13 @@ BOOL cgx_init(void)
     cgxBase->lib_Revision = 0;
     cgxBase->lib_IdString = libId;
     AddLibrary(cgxBase);
+    Forbid();
+    if (!FindSemaphore((STRPTR)libName)) {
+        cgxSem.ss_Link.ln_Name = libName;
+        AddSemaphore(&cgxSem);
+        cgxSemAdded = TRUE;
+    }
+    Permit();
     return TRUE;
 }
 
@@ -1308,9 +1322,13 @@ BOOL cgx_remove(void)
     if (!cgxBase)
         return TRUE;
     Forbid();
-    if (cgxBase->lib_OpenCnt) {
+    if (cgxBase->lib_OpenCnt || (cgxSemAdded && (cgxSem.ss_NestCount || cgxSem.ss_QueueCount >= 0))) {
         Permit();
         return FALSE;
+    }
+    if (cgxSemAdded) {
+        RemSemaphore(&cgxSem);
+        cgxSemAdded = FALSE;
     }
     Remove(&cgxBase->lib_Node);
     Permit();
