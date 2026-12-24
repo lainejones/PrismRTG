@@ -1844,6 +1844,9 @@ ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
         u.di.NumStdSprites = 1;           /* the hardware cursor          */
         u.di.SpriteResolution.x = PRISM_TICKS;     /* sprite pixels = screen pixels */
         u.di.SpriteResolution.y = PRISM_TICKS;
+        /* so Intuition says which pointers are lores ones: pointer.c draws
+         * those double */
+        u.di.PropertyFlags |= DIPF_IS_SPRITES_CHNG_RES;
         u.di.RedBits = u.di.GreenBits = u.di.BlueBits = 8;
         break;
     case DTAG_DIMS:
