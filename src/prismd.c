@@ -683,6 +683,8 @@ struct PScreen {
     UWORD            penTab[256];   /* 16-bit screens: pen -> pixel     */
     ULONG            rgbTab[256];   /* pen -> 0x00RRGGBB, for cgx       */
     BOOL             painted;       /* 16-bit: background set to pen 0  */
+    BOOL             beepHeld;      /* DisplayBeep: pen 0 waits in beep0 */
+    ULONG            beep0[3];
     ULONG            pal32[256][3]; /* colours at full precision (ECS)  */
     UBYTE            palKnown[256];
     BOOL             autoscroll;     /* bigger than its mode: the display
@@ -1054,6 +1056,61 @@ struct Screen *prism_back_screen(struct PrismCard *c, struct Screen *s)
     return s;
 }
 
+/* DisplayBeep() flashes a screen by turning colour 0 into its complement for
+ * a few frames. On an 8-bit screen the palette takes it back; on a deeper one
+ * whatever is drawn with pen 0 meanwhile would keep the wrong colour (SGrab
+ * beeps, then opens its window: a dark one). So a deeper screen's pen 0 stays
+ * as it was during the beep, and beep_tick() gives it the last colour it was
+ * set to when the beep is over. Intuition sets BEEPING only after it has
+ * changed the colour, hence the count of calls inside DisplayBeep() too. */
+static volatile ULONG beepCalls;
+static volatile BOOL beepAny;           /* a screen has beepHeld set */
+
+/* Pen 0 of ps is to become r, g, b: TRUE when that waits. Lock held. */
+static BOOL beep_holds(struct PScreen *ps, ULONG r, ULONG g, ULONG b)
+{
+    if (ps->mode->bpp < 2 || !ps->painted || !ps->screen ||
+        (!beepCalls && !(ps->screen->Flags & BEEPING))) {
+        ps->beepHeld = FALSE;                 /* newer than the one that waits */
+        return FALSE;
+    }
+    ps->beep0[0] = r; ps->beep0[1] = g; ps->beep0[2] = b;
+    ps->beepHeld = beepAny = TRUE;
+    return TRUE;
+}
+
+/* Every frame: the beeps that are over */
+static void beep_tick(void)
+{
+    struct PScreen *ps;
+    struct Screen *s;
+    BOOL over;
+
+    if (!beepAny || beepCalls)
+        return;
+    LOCK_QUIET();
+    beepAny = FALSE;
+    for (ps = pscreens; ps; ps = ps->next) {
+        if (!ps->beepHeld)
+            continue;
+        /* its Screen may be gone already: only read it from Intuition's list */
+        Forbid();
+        for (s = IntuitionBase->FirstScreen; s && s != ps->screen; s = s->NextScreen) ;
+        over = s && !(s->Flags & BEEPING);
+        Permit();
+        if (!over) {
+            beepAny = TRUE;
+            continue;
+        }
+        ps->beepHeld = FALSE;
+        ps->rgbTab[0] = ((ps->beep0[0] >> 8) & 0xff0000) | ((ps->beep0[1] >> 16) & 0xff00) | (ps->beep0[2] >> 24);
+        if (ps->mode->bpp == 2)
+            ps->penTab[0] = rgb16(ps->mode->m.format, ps->beep0[0] >> 24, ps->beep0[1] >> 24, ps->beep0[2] >> 24);
+        paletteGen++;
+    }
+    UNLOCK();
+}
+
 /* A screen's colours changed: rebuild its pen table (16-bit) and, if it
  * is the screen on the card, reload the DAC and pointer. Lock held. */
 static void palette_update(struct ViewPort *vp)
@@ -1066,6 +1123,11 @@ static void palette_update(struct ViewPort *vp)
     n = vp->ColorMap->Count;
     if (n > 256) n = 256;
     ps_colours(ps, vp->ColorMap, n);
+    if (beep_holds(ps, palTab[0], palTab[1], palTab[2])) {
+        palTab[0] = ps->rgbTab[0] << 8;       /* (the top byte of each counts) */
+        palTab[1] = ps->rgbTab[0] << 16;
+        palTab[2] = ps->rgbTab[0] << 24;
+    }
     for (i = 0; i < n; i++)
         ps->rgbTab[i] = ((palTab[i * 3] >> 8) & 0xff0000) | ((palTab[i * 3 + 1] >> 16) & 0xff00) |
                         (palTab[i * 3 + 2] >> 24);
@@ -1527,7 +1589,7 @@ static APTR o_NextDisplayInfo, o_FindDisplayInfo, o_GetDisplayInfoData,
             o_ModeNotAvailable, o_OpenMonitor, o_CloseMonitor, o_MakeVPort,
             o_MrgCop, o_LoadView, o_SetRGB32, o_LoadRGB32, o_SetRGB4,
             o_LoadRGB4, o_OpenScreenTagList, o_OpenScreen, o_CloseScreen, o_ScrollVPort, o_CloseWindow,
-            o_DisplayAlert, o_TimedDisplayAlert, o_Alert, o_LockLayerRom, o_UnlockLayerRom;
+            o_DisplayAlert, o_TimedDisplayAlert, o_DisplayBeep, o_Alert, o_LockLayerRom, o_UnlockLayerRom;
 
 #define BASE(b) register APTR _a6 __asm("a6") = (b)
 
@@ -1961,7 +2023,7 @@ static void palette_one(struct ViewPort *vp, ULONG n, ULONG r, ULONG g, ULONG b)
     if (ps && n < 256 && vp->ColorMap && n < vp->ColorMap->Count) {
         if (ps->mode->bpp >= 2 && !ps->painted) {
             palette_update(vp);                  /* first colours: the full job */
-        } else {
+        } else if (n || !beep_holds(ps, r, g, b)) {
             UBYTE c[3];
             c[0] = r >> 24; c[1] = g >> 24; c[2] = b >> 24;
             ps->rgbTab[n] = ((ULONG)c[0] << 16) | ((ULONG)c[1] << 8) | c[2];
@@ -2506,6 +2568,16 @@ void P_CloseWindow(struct Window *w __asm("a0"))
     ENTER();
     p96_pip_window_gone(w);
     c_a0(o_CloseWindow, IntuitionBase, w);
+    LEAVE();
+}
+
+/* DisplayBeep(s a0): see beep_holds */
+static void P_DisplayBeep(struct Screen *s __asm("a0"))
+{
+    ENTER();
+    __asm volatile ("addq.l #1,%0" : "+m"(beepCalls) :: "cc", "memory");
+    c_a0(o_DisplayBeep, IntuitionBase, s);
+    __asm volatile ("subq.l #1,%0" : "+m"(beepCalls) :: "cc", "memory");
     LEAVE();
 }
 
@@ -3124,6 +3196,7 @@ static struct Patch patches[] = {
     { (struct Library **)&IntuitionBase, -0x048, (APTR)low_CloseWindow,  &o_CloseWindow },
     { (struct Library **)&IntuitionBase, -0x042, (APTR)low_CloseScreen,  &o_CloseScreen },
     { (struct Library **)&IntuitionBase, -0x05a, (APTR)P_DisplayAlert, &o_DisplayAlert },
+    { (struct Library **)&IntuitionBase, -0x060, (APTR)P_DisplayBeep, &o_DisplayBeep },
     { (struct Library **)&SysBase, -0x06c, (APTR)P_Alert, &o_Alert },
     { (struct Library **)&IntuitionBase, -0x336, (APTR)P_TimedDisplayAlert, &o_TimedDisplayAlert },
     /* the layer lock without the ROM's read of address 4: the last two,
@@ -4408,6 +4481,7 @@ int main(void)
             pbm_flush_shown();
             present_tick();
             pointer_tick();
+            beep_tick();                  /* DisplayBeep's flash is over */
             p96_pip_hw_tick();            /* layers on a board's overlay follow their windows */
             power_tick();                 /* POWERSAVE */
             mirror_tick();                /* MIRRORCHIPSET */

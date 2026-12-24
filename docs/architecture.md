@@ -84,8 +84,10 @@ PrismD patches these library vectors (the `patches[]` table in prismd.c):
 * **intuition.library**: `OpenScreen`, `OpenScreenTagList`,
   `CloseScreen` - a screen on a PRISM mode gets a bitmap in VRAM, and
   screen mode promotion opens chipset screens on the board; `CloseWindow` -
-  a video layer's window going away; `DisplayAlert`, `TimedDisplayAlert`,
-  `Alert` - the display is handed back to the Amiga for an alert.
+  a video layer's window going away; `DisplayBeep` - its flash of colour 0
+  stays out of the pixels of 15-bit and deeper screens; `DisplayAlert`,
+  `TimedDisplayAlert`, `Alert` - the display is handed back to the Amiga for
+  an alert.
 * **The drawing calls** (`RectFill`, `Text`, `BltBitMap`, `Draw`,
   `WritePixel`, `ScrollRaster`, ... the handlers in render.c and gels.c)
   are patched too, through stubs in `stubs.S`. A `struct BitMap` PrismD
