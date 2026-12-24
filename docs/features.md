@@ -37,7 +37,9 @@ the names in capitals are the same settings in `ENVARC:Prism.prefs`.
   mask: anti-aliased text) and `ProcessPixelArray` (brighten, darken, tint,
   blur, grey, negative, the two fades, gradients, set alpha, RGB shift).
   `cgxtest` checks them at 8, 16 and 32 bits; on a 256-colour screen the
-  results go to the nearest pens.
+  results go to the nearest pens. The public semaphore `cybergraphics.library`
+  is there too, for programs that look for it before they open the library
+  (SGrab).
 * Picasso96API.library 2 (PrismRTG's own): bitmaps in any pixel format, mode
   lists and requester, screens, pixel arrays in every direct-colour format,
   board data, and picture-in-picture windows (through the compositor, see [screen dragging and picture-in-picture](#screen-dragging-and-picture-in-picture)).
