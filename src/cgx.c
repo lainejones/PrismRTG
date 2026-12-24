@@ -847,7 +847,13 @@ static void C_DoCDrawMethodTagList(struct Hook *hook __asm("a0"), struct RastPor
 
 static void C_CVideoCtrlTagList(struct ViewPort *vp __asm("a0"), struct TagItem *tags __asm("a1"))
 {
+    struct TagItem *ti, *tl = tags;
+
     LOG(F_CVideoCtrl, "CVideoCtrl\n");
+    while ((ti = NextTagItem(&tl)))
+        /* DPMS_ON to DPMS_OFF are 0 to 3; setPower's 1 is black, syncs on */
+        if (ti->ti_Tag == SETVC_DPMSLevel && ti->ti_Data <= DPMS_OFF)
+            prism_dpms(vp, ti->ti_Data ? ti->ti_Data + 1 : 0);
 }
 
 static APTR C_LockBitMapTagList(APTR bm __asm("a0"), struct TagItem *tags __asm("a1"))

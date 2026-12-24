@@ -163,6 +163,12 @@ ZZ9000 firmware) PrismD shows black (a black palette at 256 colours, a cleared b
 deeper) and the monitor stays on. A program flipping its buffers keeps it
 dark; a mode change wakes it. PrismPrefs' Use or Save takes effect at once.
 
+Programs written for CyberGraphX can do it too (`CVideoCtrlTagList` with
+`SETVC_DPMSLevel`), DPMSManager for one: standby, suspend and off, for the
+board their screen is on. Such a sleep is the program's: a key or the mouse
+does not end it by itself, the program does; so do `WAKE`, a mode change and
+another screen coming to the front.
+
 The monitor going to sleep has been checked in the emulator, not yet watched
 on a real card.
 

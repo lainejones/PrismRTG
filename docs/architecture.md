@@ -149,7 +149,8 @@ dark - through its driver's `setPower` where it has one, else with a black
 palette or a cleared bitmap on display. While dark, the board's display
 start and palette calls are only noted (PrismD swaps the function pointers),
 so flips and colour cycling keep it dark; input, a mode change or the monitor
-switch puts everything back.
+switch puts everything back. A program's `SETVC_DPMSLevel` darkens its
+screen's board the same way, but input does not end it (`prism_dpms`).
 
 ## 8. Drivers
 

@@ -410,6 +410,9 @@ LONG  prism_test(UBYTE k, ULONG w, ULONG h, ULONG bits, ULONG hz);
 void  prism_test_stop(void);
 void  prism_sleep(BOOL on);
 BOOL  prism_is_dark(void);
+/* for cgx.c: a program sets the monitor of the board vp's screen is on to a
+ * setPower level (0 on) */
+void  prism_dpms(struct ViewPort *vp, UBYTE level);
 UBYTE *prism_setting(char which);
 /* arexx.c: PrismD's ARexx port "PRISM" (docs/arexx.md) */
 BOOL  arexx_init(void);
