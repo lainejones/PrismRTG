@@ -36,6 +36,7 @@
 #include "prismint.h"
 #include "p96api.h"
 #include "composite.h"
+#include "copyrow.h"
 
 extern struct ExecBase *SysBase;
 extern struct Library *UtilityBase;
@@ -108,6 +109,18 @@ static inline void put_rgbf(ULONG f, ULONG c, UBYTE *d)
         return;
     }
     pf_put(rgbf2pf[f], c, d);
+}
+
+/* where a source pixel has its red, green and blue byte */
+static BOOL rgbf_bytes(ULONG f, UBYTE *ro, UBYTE *go, UBYTE *bo)
+{
+    switch (f) {
+    case RGBFB_R8G8B8: case RGBFB_R8G8B8A8: *ro = 0; *go = 1; *bo = 2; return TRUE;
+    case RGBFB_B8G8R8: case RGBFB_B8G8R8A8: *ro = 2; *go = 1; *bo = 0; return TRUE;
+    case RGBFB_A8R8G8B8: *ro = 1; *go = 2; *bo = 3; return TRUE;
+    case RGBFB_A8B8G8R8: *ro = 3; *go = 2; *bo = 1; return TRUE;
+    }
+    return FALSE;
 }
 
 /* a colour into one pixel of a Prism bitmap */
@@ -522,6 +535,8 @@ static void wr_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 {
     struct ArrCtx *a = ctx;
     WORD y, x, n = bx1 - bx0 + 1;
+    UBYTE ro = 0, go = 0, bo = 0;
+    BOOL bytes = !a->tci && rgbf_bytes(a->fmt, &ro, &go, &bo);
 
     if (n > 4096) n = 4096;
     for (y = by0; y <= by1; y++) {
@@ -540,6 +555,10 @@ static void wr_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
             if (a->fmt < RGBFB_MaxFormats && rgbf2pf[a->fmt] == p->fmt) {
                 /* same format: the bytes as they are */
                 CopyMem((APTR)s, row, (ULONG)n * p->bpp);
+                continue;
+            }
+            if (bytes && row_from_rgb(p->fmt, s, a->bpp, ro, go, bo, d, n)) {
+                copy_row(rowbuf, row, (ULONG)n * p->bpp);
                 continue;
             }
             if (a->fmt == RGBFB_CLUT) {

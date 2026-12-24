@@ -459,6 +459,8 @@ void clip_rp(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1, rect_cb cb
  * (two private 16 KB copies were a tenth of PrismD's memory). */
 extern ULONG rgbRow[4096 + 8];
 #define PRISM_ROWBUF ((UBYTE *)rgbRow)
+/* cgx.c: a row of RGB bytes into a 15 to 32-bit format */
+BOOL row_from_rgb(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n);
 
 /* 16-bit pixel for an 8-bit R,G,B, as the 68k stores it. */
 static inline UWORD rgb16(UBYTE fmt, UBYTE r, UBYTE g, UBYTE b)

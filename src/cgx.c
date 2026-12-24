@@ -208,6 +208,34 @@ static void row_to_deep(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go,
 #undef LD
 }
 
+/* The same for p96.c. first, green, last: where the source has them, red
+ * or blue first. FALSE: not a layout there is a loop for. */
+BOOL row_from_rgb(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n)
+{
+    if (board_bpp(fmt) != 2) {
+        if (board_bpp(fmt) < 3)
+            return FALSE;
+        row_to_deep(fmt, s, sb, ro, go, bo, NULL, d, n);
+        return TRUE;
+    }
+    if (bo < ro) {
+        /* blue first into a format with red on top is red first into the
+         * one with blue on top: the same bits */
+        UBYTE t = ro;
+        ro = bo;
+        bo = t;
+        switch (fmt) {
+        case PF_RGB565LE: fmt = PF_BGR565LE; break;
+        case PF_BGR565LE: fmt = PF_RGB565LE; break;
+        case PF_RGB555LE: fmt = PF_BGR555LE; break;
+        case PF_BGR555LE: fmt = PF_RGB555LE; break;
+        default: return FALSE;                 /* no big-endian one with blue on top */
+        }
+    }
+    row_to_16(fmt, s, sb, ro, go, bo, NULL, (UWORD *)d, n);
+    return TRUE;
+}
+
 static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                      WORD ox, WORD oy, void *ctx)
 {
