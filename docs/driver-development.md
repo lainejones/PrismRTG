@@ -359,7 +359,10 @@ stand down and nothing a driver does changes.
   loads. Return FALSE, with nothing changed, for what the board can't show:
   PrismD tries `setSplit`, then composes. `count` 0 ends it (PrismD sets the
   display start again), and so does a `setMode`; until then keep a
-  `setDisplayStart` for later.
+  `setDisplayStart` for later. With `overlaySet` as well, a video layer stays
+  on the board during the drag, on a screen behind too: it comes cut to the
+  lines that are seen of its screen, source and destination, and goes over
+  every band. With a colour key it is only asked for on the front screen.
 * **Gamma:** `setGamma(b, hundredths)` (optional, a member after
   `setSplit`) takes GAMMA= in hundredths when it is not 1.0, once, after
   the first `setMode`. A board that can curve its output at scan-out

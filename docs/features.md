@@ -223,7 +223,8 @@ the front one stays black while it is behind (a cut-off picture looked
 worse). On a board that can show several bitmaps one above the other
 (`setBands`, see [driver-development.md](driver-development.md)) nothing is
 composed: each screen keeps its own depth and colours, and two screens
-behind the front one can be seen. A window as large as its screen cannot be dragged, as everywhere
+behind the front one can be seen, with a video layer the board shows itself on
+any of them. A window as large as its screen cannot be dragged, as everywhere
 on the Amiga: Intuition keeps windows inside the screen.
 
 ## ARexx port

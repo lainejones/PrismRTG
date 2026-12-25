@@ -65,11 +65,13 @@ static struct PrismBand shownBands[PRISM_BANDS_MAX];
 static UWORD bandCount;
 static ULONG bandCalls;
 static BOOL refuseBands;
+static ULONG writesAtOff;          /* what was written of a frame when they were taken off */
 static BOOL set_bands(struct PrismBoard *b,const struct PrismBand *bands,UWORD count)
 {
     UWORD i,line=0;
     (void)b;assert(count<=PRISM_BANDS_MAX);
     if (count && refuseBands) return FALSE;
+    if (!count) writesAtOff=writes;
     for (i=0;i<count;i++) {
         assert(bands[i].lines && bands[i].line>=line);
         line=bands[i].line+bands[i].lines;shownBands[i]=bands[i];
@@ -122,7 +124,8 @@ void pbm_surface(const struct PBitMap *p,struct PrismSurface *s)
 { s->offset=p->vramOff;s->allocation=p->bpr*p->h; }
 BOOL pbm_upload(struct PBitMap *p)
 { memcpy(video+p->vramOff,p->pix,p->bpr*p->h);return TRUE; }
-static void pan(struct PrismBoard *b,ULONG off) { (void)b;display=off; }
+static ULONG starts;
+static void pan(struct PrismBoard *b,ULONG off) { (void)b;display=off;starts++; }
 static BOOL write_pixels(struct PrismBoard *b,const struct PrismSurface *s,
     ULONG off,const void *data,ULONG count)
 { (void)b;if(failWrite)return FALSE;memcpy(video+s->offset+off,data,count);writes+=count;return TRUE; }
@@ -302,8 +305,18 @@ int main(void)
     refuseBands=TRUE;present_tick();
     assert(bandCount==0 && splitLine==1 && present_split(&cards[0]));
     refuseBands=FALSE;present_tick();assert(bandCount==2);
-    overlay=TRUE;present_tick();                              /* a PIP on the front */
+    /* A PIP on the front: the bands stay until the composed frame is there. */
+    overlay=TRUE;n=writes;starts=0;present_tick();
     assert(bandCount==0 && !present_split(&cards[0]) && allocated && display==128);
+    assert(writesAtOff==writes && writes>n && starts==1);
+    overlay=FALSE;present_tick();assert(bandCount==2 && !allocated);
+    /* No memory for one, or it cannot be written: the front alone. */
+    overlay=TRUE;failAllocate=TRUE;display=1;present_tick();
+    assert(bandCount==0 && !present_split(&cards[0]) && !allocated && display==64);
+    overlay=failAllocate=FALSE;present_tick();assert(bandCount==2);
+    overlay=failWrite=TRUE;retryTicks=0;present_tick();
+    assert(bandCount==0 && !present_split(&cards[0]) && display==64);
+    failWrite=FALSE;present_tick();assert(display==128 && valid);
     overlay=FALSE;present_tick();
     assert(bandCount==2 && !allocated && present_split(&cards[0]));
     screenTop=0;display=1;n=bandCalls;present_tick();

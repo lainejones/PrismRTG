@@ -430,7 +430,9 @@ extern ULONG pipGen;                    /* bumped when a PIP opens, closes or ch
 /* cgxvideo.library's video layers ride on the PIPs (p96.c) */
 struct Window;
 APTR p96_pip_attach(struct Window *w, struct PBitMap *source, UWORD sw, UWORD sh, LONG left, LONG top, LONG right, LONG bottom, LONG keyPen);
-void p96_pip_hw_tick(void);   /* once a frame: layers on a board's overlay follow their windows */
+/* once a frame: layers on a board's overlay follow their windows. TRUE: on the
+ * boards with setBands, before present_tick; FALSE: on the others, after it */
+void p96_pip_hw_tick(BOOL bands);
 void p96_pip_window_gone(struct Window *w);   /* CloseWindow: its PIPs leave the list */
 BOOL prism_screen_autoscroll(struct Screen *s);
 void p96_pip_indent(APTR pip, LONG left, LONG top, LONG right, LONG bottom);

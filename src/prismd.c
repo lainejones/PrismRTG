@@ -4423,9 +4423,10 @@ int main(void)
                 dbg("Picasso96 has started: its bitmaps are left to it from now on\n");
             }
             pbm_flush_shown();
+            p96_pip_hw_tick(TRUE);        /* layers a board shows with its bands */
             present_tick();
             pointer_tick();
-            p96_pip_hw_tick();            /* layers on a board's overlay follow their windows */
+            p96_pip_hw_tick(FALSE);       /* layers on a board's overlay follow their windows */
             power_tick();                 /* POWERSAVE */
             mirror_tick();                /* MIRRORCHIPSET */
             second_tick();                /* SECONDMONITOR=SCREEN */

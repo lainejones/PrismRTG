@@ -174,7 +174,9 @@ struct PrismBoard {
      * rectangle, and only where the screen holds the colour key. The
      * screen is 15, 16 or 32-bit. overlaySet returns FALSE when the board
      * refuses (PrismD then composes the layer on the CPU); overlayOff
-     * takes it down. One overlay per board. */
+     * takes it down. One overlay per board. On a board with setBands the
+     * layer may be on a screen behind the front one, and it comes cut to the
+     * lines that are seen of its screen: it goes over every band as it is. */
     BOOL (*overlaySet)(struct PrismBoard *b, const struct PrismOverlay *o);
     void (*overlayOff)(struct PrismBoard *b);
 
@@ -218,7 +220,8 @@ struct PrismBoard {
      * same. FALSE = the board can't show these, and nothing has changed:
      * PrismD then tries setSplit, or composes the drag. The bands stay until
      * count 0 or a setMode; a display start set meanwhile only counts after
-     * them (after count 0 the caller sets it). Lock held. */
+     * them (after count 0 the caller sets it). They replace a split. Lock
+     * held. */
     BOOL (*setBands)(struct PrismBoard *b, const struct PrismBand *bands, UWORD count);
 #ifdef PRISM_ABI_PROBE
     /* test only (the ABI-freeze check): what a later PrismD might add */
