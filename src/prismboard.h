@@ -84,6 +84,7 @@ struct PrismMode {
 #define PBF_ROW_ALIGN     (1UL << 13) /* bitmaps start at a multiple of their row length */
 
 struct PrismOps;
+struct PrismBand;                   /* defined after the board, with its limit */
 struct PrismOverlay;                /* defined after the board: its overlay hooks take it */
 struct PrismBoard {
     const char       *name;          /* "ZZ9000", "Picasso II"           */
@@ -176,7 +177,9 @@ struct PrismBoard {
      * rectangle, and only where the screen holds the colour key. The
      * screen is 15, 16 or 32-bit. overlaySet returns FALSE when the board
      * refuses (PrismD then composes the layer on the CPU); overlayOff
-     * takes it down. One overlay per board. */
+     * takes it down. One overlay per board. On a board with setBands the
+     * layer may be on a screen behind the front one, and it comes cut to the
+     * lines that are seen of its screen: it goes over every band as it is. */
     BOOL (*overlaySet)(struct PrismBoard *b, const struct PrismOverlay *o);
     void (*overlayOff)(struct PrismBoard *b);
 
@@ -210,11 +213,35 @@ struct PrismBoard {
      * GAMMA= is not 1.0, after the first setMode, lock not held. setSwitch
      * FALSE gives the Amiga's video back the gamma the board had. */
     BOOL (*setGamma)(struct PrismBoard *b, UWORD hundredths);
+
+    /* Several screens, one above the other (optional, for screen dragging;
+     * used instead of setSplit): each band covers whole lines of the mode and
+     * is scanned out of its own place in VRAM, with its own pitch, format and
+     * palette. From the top down, never overlapping; a line no band covers is
+     * black. The last band is the front screen's, in the mode's own format.
+     * Called again at every tick, changed or not: return early when it is the
+     * same. FALSE = the board can't show these, and nothing has changed:
+     * PrismD then tries setSplit, or composes the drag. The bands stay until
+     * count 0 or a setMode; a display start set meanwhile only counts after
+     * them (after count 0 the caller sets it). They replace a split. Lock
+     * held. */
+    BOOL (*setBands)(struct PrismBoard *b, const struct PrismBand *bands, UWORD count);
 #ifdef PRISM_ABI_PROBE
     /* test only (the ABI-freeze check): what a later PrismD might add */
     ULONG futureCount;
     void (*futureHook)(struct PrismBoard *b);
 #endif
+};
+
+#define PRISM_BANDS_MAX 3
+struct PrismBand {
+    UWORD line, lines;          /* the first line it covers, and how many   */
+    ULONG offset;               /* VRAM offset of its first line            */
+    ULONG pitch;                /* bytes from one line to the next          */
+    UBYTE format;               /* enum PrismFormat, one of the board's     */
+    const ULONG *palette;       /* PF_CLUT8: 256 colours, 0x00RRGGBB; NULL =
+                                   the one setPalette loads (the front's)   */
+    ULONG paletteLoad;          /* another number: other colours in there   */
 };
 
 struct PrismOverlay {

@@ -380,7 +380,7 @@ void pointer_colours(struct ViewPort *vp);   /* lock held                 */
 void pointer_compose(struct PBitMap *, WORD);
 void present_tick(void);
 BOOL present_ready(struct PrismCard *c);
-BOOL present_split(struct PrismCard *c);        /* a drag shown by the card's split */
+BOOL present_split(struct PrismCard *c);        /* a drag shown by the card's bands or split */
 BOOL present_active(void);                      /* anything composed or split now */
 BOOL prism_dragging(void);
 BOOL prism_hw_overlay(void);             /* HWOVERLAY= (prefs): layers on the board's overlay */
@@ -417,6 +417,8 @@ BOOL  arexx_init(void);
 void  arexx_tick(void);                      /* the main loop, every tick */
 void  arexx_quit(void);
 struct Screen *prism_display_layers(struct PrismCard *,struct PBitMap **,struct PBitMap **,WORD *,WORD *,UWORD *,UWORD *);
+struct PBitMap *prism_screen_bitmap(struct PrismCard *c, struct Screen *s); /* what s shows on c, NULL: native */
+void prism_board_colours(struct PrismCard *c, const ULONG *tab, ULONG *out); /* a palette as c shows it */
 struct Screen *prism_back_screen(struct PrismCard *c, struct Screen *s);  /* what a drag of s uncovers on c */
 BOOL p96_pip_active(struct Screen *);
 /* the screen's PIPs into the frame; frame rows skipY0..skipY1-1 are left alone */
@@ -429,7 +431,9 @@ extern ULONG pipGen;                    /* bumped when a PIP opens, closes or ch
 /* cgxvideo.library's video layers ride on the PIPs (p96.c) */
 struct Window;
 APTR p96_pip_attach(struct Window *w, struct PBitMap *source, UWORD sw, UWORD sh, LONG left, LONG top, LONG right, LONG bottom, LONG keyPen);
-void p96_pip_hw_tick(void);   /* once a frame: layers on a board's overlay follow their windows */
+/* once a frame: layers on a board's overlay follow their windows. TRUE: on the
+ * boards with setBands, before present_tick; FALSE: on the others, after it */
+void p96_pip_hw_tick(BOOL bands);
 void p96_pip_window_gone(struct Window *w);   /* CloseWindow: its PIPs leave the list */
 BOOL prism_screen_autoscroll(struct Screen *s);
 void p96_pip_indent(APTR pip, LONG left, LONG top, LONG right, LONG bottom);

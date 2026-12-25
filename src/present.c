@@ -60,6 +60,10 @@ static struct Pres {
     /* the drag shown by the card's split instead (split_try) */
     struct PrismBoard *x_splitBd;
     struct PBitMap *x_splitFailed;         /* this drag's front couldn't be laid out */
+    /* or by its bands (bands_try), with the 8-bit screens' colours */
+    struct PrismBoard *x_bandsBd;
+    struct BandColours { const ULONG *of; ULONG gen, load, rgb[256]; } x_colours[PRISM_BANDS_MAX-1];
+    ULONG x_loads;
     /* the screen behind's pens in the frame's palette (8-bit), per card:
      * two boards would otherwise rebuild it for each other every tick */
     UBYTE backMap[256];
@@ -100,6 +104,7 @@ static struct PrismCard *PC = &cards[0];
 #define seenHwBand   (P->x_seenHwBand)
 #define idleTicks    (P->x_idleTicks)
 #define splitBd      (P->x_splitBd)
+#define bandsBd      (P->x_bandsBd)
 
 static void on_card(struct PrismCard *c)
 {
@@ -122,15 +127,15 @@ BOOL present_active(void)
 {
     UBYTE k;
     for (k = 0; k < MAX_CARDS; k++)
-        if (pres[k].x_allocated || pres[k].x_splitBd) return TRUE;
+        if (pres[k].x_allocated || pres[k].x_splitBd || pres[k].x_bandsBd) return TRUE;
     return FALSE;
 }
 
-/* the card shows a drag by its split: the front at its TopEdge, as in a
+/* the card shows a drag by its bands or split: the front at its TopEdge, as in a
  * composed frame (the pointer goes at display coordinates) */
 BOOL present_split(struct PrismCard *c)
 {
-    return pres[c->index].x_splitBd != NULL;
+    return pres[c->index].x_splitBd || pres[c->index].x_bandsBd;
 }
 
 /* Caller holds the board lock. Switch away before releasing scanout VRAM. */
@@ -238,6 +243,16 @@ static void band_blit(const struct PBitMap *front,WORD y0,WORD y1,WORD top)
 
 static inline WORD clampw(LONG v,WORD lo,WORD hi) { return v<lo ? lo : v>hi ? hi : (WORD)v; }
 
+/* Leaves the bands, for the front screen alone. */
+static void bands_off(const struct PBitMap *front)
+{
+    struct PrismBoard *bd=bandsBd;
+    if (!bd) return;
+    bd->setBands(bd,NULL,0);
+    if (front && front->inVram && front->bd==bd) bd->setDisplayStart(bd,front->vramOff);
+    bandsBd=NULL;
+}
+
 /* A drag shown by the card itself (PrismBoard.setSplit): the lines above
  * the front screen scanned out of the screen behind's own bitmap, the
  * rest out of the front's - nothing composed or copied, a step costs a
@@ -260,6 +275,7 @@ static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap
         !p96_pip_active(screen) && !p96_pip_active(bs) &&
         !pointer_compose_rows(PC,top,&py0,&py1);
     if (top<=0) P->x_splitFailed=NULL;            /* a new drag tries again */
+    if (ok) bands_off(front);
     /* the screen behind into VRAM if it was paged out - once per drag: a
      * refusal (a locked bitmap) leaves the drag to the compositor */
     if (ok && !back->inVram && P->x_splitFailed!=front) {
@@ -291,6 +307,92 @@ static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap
     return FALSE;
 }
 
+/* The colours of an 8-bit screen behind, as the board is to show them. used:
+ * the entries this frame's other bands have. */
+static const struct BandColours *band_colours(const ULONG *tab,UBYTE *used)
+{
+    struct BandColours *e=P->x_colours;
+    UBYTE k,at=PRISM_BANDS_MAX;
+    for (k=0;k<PRISM_BANDS_MAX-1;k++) {
+        if (!(*used & (1<<k)) && e[k].load && e[k].of==tab) { at=k;break; }
+        if (!(*used & (1<<k)) && at==PRISM_BANDS_MAX) at=k;
+    }
+    e+=at;*used|=1<<at;
+    if (!e->load || e->of!=tab || e->gen!=paletteGen) {
+        e->of=tab;e->gen=paletteGen;
+        prism_board_colours(PC,tab,e->rgb);
+        if (!(e->load=++P->x_loads)) e->load=++P->x_loads;       /* 0: never loaded */
+    }
+    return e;
+}
+
+/* A drag shown by the card itself, as split_try, on a board with setBands:
+ * the screens behind the front may be pulled down too, two of them seen, and
+ * each keeps its own pitch, format and colours. What none covers is black, and
+ * so is a screen that cannot be shown in the front's mode: a native one, or
+ * one of another size (present_card says why). Composed all the same: a PIP or
+ * the software pointer over them, and a screen behind that must stay in fast
+ * RAM. FALSE leaves the bands as they are: they stay on display until the
+ * composed frame is ready (the front jumped to line 0 meanwhile, a flash), and
+ * the caller takes them off when there is none. Lock held. */
+static BOOL bands_try(struct Screen *screen,struct PBitMap *front,WORD top,UWORD width,UWORD height)
+{
+    struct PrismBoard *bd=front ? front->bd : NULL;
+    struct PrismBand bands[PRISM_BANDS_MAX];
+    struct Screen *s;
+    UWORD n=PRISM_BANDS_MAX-1;
+    WORD limit=top,py0,py1;
+    UBYTE used=0;
+    BOOL nearest=TRUE;
+    BOOL ok = screen && bd && bd->setBands && top>0 && top<height &&
+        front->inVram && front->w>=width && front->h>=height && !(bd->flags & PBF_SHADOW) &&
+        !p96_pip_active(screen) && !pointer_compose_rows(PC,top,&py0,&py1);
+    if (top<=0) P->x_splitFailed=NULL;            /* a new drag tries again */
+    /* from the front one back: each is seen above the one before it */
+    for (s=ok ? prism_back_screen(PC,screen) : NULL;s && ok && limit>0 && n;s=prism_back_screen(PC,s)) {
+        struct PBitMap *p;
+        struct PrismBand *b;
+        LONG y=s->TopEdge,first=y<0 ? 0 : y,end;
+        if (y>=limit) continue;                   /* hidden */
+        if (p96_pip_active(s)) { ok=FALSE;break; }
+        p=prism_screen_bitmap(PC,s);
+        if (p && p->bd==bd && s->Width==screen->Width && s->Height==screen->Height && p->w>=width) {
+            /* the nearest into VRAM if it was paged out, once per drag. Not
+             * the next one: it could push the nearest out again */
+            if (!p->inVram && nearest && P->x_splitFailed!=front) {
+                if (allocated) present_stop(PC);
+                if (!pbm_to_vram(p)) P->x_splitFailed=front;
+            }
+            if (!p->inVram && nearest) { ok=FALSE;break; }
+            end=y+p->h<limit ? y+p->h : limit;
+            if (p->inVram && end>first) {
+                b=&bands[--n];
+                b->line=first;b->lines=end-first;
+                b->offset=p->vramOff+(ULONG)(first-y)*p->bpr;b->pitch=p->bpr;
+                b->format=p->fmt;b->palette=NULL;b->paletteLoad=0;
+                if (p->fmt==PF_CLUT8) {
+                    const struct BandColours *e=band_colours(p->rgbTab,&used);
+                    b->palette=e->rgb;b->paletteLoad=e->load;
+                }
+            }
+        }
+        nearest=FALSE;
+        limit=first;
+    }
+    if (ok) {
+        struct PrismBand *b=&bands[PRISM_BANDS_MAX-1];
+        b->line=top;b->lines=height-top;
+        b->offset=front->vramOff;b->pitch=front->bpr;
+        b->format=front->fmt;b->palette=NULL;b->paletteLoad=0;
+        if (bd->setBands(bd,&bands[n],PRISM_BANDS_MAX-n)) {
+            bandsBd=bd;splitBd=NULL;              /* they replace a split */
+            if (allocated) present_stop(PC);      /* the screens' own pixels are shown */
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static void present_card(void)
 {
     struct PBitMap *front,*back;
@@ -312,19 +414,21 @@ static void present_card(void)
      * rows by the big bitmap's pitch, and the frame has the mode's. PIPs
      * are refused on one (p96.c) and dragging leaves it where it is. */
     if (front && prism_display_scroll(PC,&rx,&ry)) {
-        split_try(screen,front,back,0,backTop,width,height);   /* leaves a split */
+        bands_off(front);                                      /* leaves the bands */
+        split_try(screen,front,back,0,backTop,width,height);   /* or a split */
         present_stop(PC); UNLOCK(); return;
     }
     if (!prism_dragging()) top=0;
-    if (split_try(screen,front,back,top,backTop,width,height)) {
+    if (bands_try(screen,front,top,width,height) ||
+        split_try(screen,front,back,top,backTop,width,height)) {
         UNLOCK(); return;
     }
     /* The pointer alone is a software sprite (pointer.c), not a reason
      * to compose; while composing, pointer_compose draws it. */
     if (!screen || (!top && !p96_pip_active(screen))) {
-        present_stop(PC); UNLOCK(); return;
+        bands_off(front); present_stop(PC); UNLOCK(); return;
     }
-    if (!prepare(front,width,height)) { UNLOCK();return; }
+    if (!prepare(front,width,height)) { bands_off(front); UNLOCK();return; }
 
     bs=prism_back_screen(PC,screen);
     frame.rgbTab=front->rgbTab;
@@ -455,6 +559,9 @@ static void present_card(void)
         prevMode[y]=mode;
     }
     if (y==height) {
+        if (bandsBd) {                   /* the drag's bands make way for this frame */
+            bandsBd->setBands(bandsBd,NULL,0);bandsBd=NULL;
+        }
         valid=TRUE;frame.bd->setDisplayStart(frame.bd,frame.vramOff);
         seenScreen=screen;seenFront=front;seenBack=back;seenTop=top;seenBackTop=backTop;
         seenPX=px;seenPY=py;seenPal=paletteGen;seenPip=pipGen;seenHwBand=hwBand;
@@ -462,7 +569,7 @@ static void present_card(void)
         seenBand0=bandY0;seenBand1=bandY1;
         seenAny0=anyY0;seenAny1=anyY1;
         seenBackMod=back ? back->modified : 0;
-    } else valid=FALSE;                  /* a failed write: compose the whole next tick */
+    } else { valid=FALSE;bands_off(front); }  /* a failed write: compose the whole next tick */
     UNLOCK();
 }
 

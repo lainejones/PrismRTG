@@ -843,10 +843,58 @@ static void pip_hw_off(struct PrismPIP *p)
     if(p->hwOn) { p->hwOn=0;pipGen++; }
 }
 
+/* The lines of the display a screen is seen on, y0 to y1-1, on a board that
+ * shows a drag by its bands: from its own top down to the nearest screen in
+ * front of it. FALSE: it is not on display, or shows as black (present.c: one
+ * of another size than the front's). *y is where its line 0 is. Lock held. */
+static BOOL pip_seen(struct PrismCard *c,struct Screen *screen,struct PBitMap *scr,
+                     LONG *y,LONG *y0,LONG *y1)
+{
+    struct PBitMap *front,*back;
+    WORD top,backTop;
+    UWORD width,height;
+    struct Screen *s=prism_display_layers(c,&front,&back,&top,&backTop,&width,&height),*first=s;
+    LONG limit=height;
+    if(!s) return FALSE;
+    if(s==screen) *y=prism_dragging() && top>0 ? top : 0;
+    else {
+        if(!prism_dragging()) return FALSE;
+        for(;s && s!=screen;s=prism_back_screen(c,s)) if(s->TopEdge<limit) limit=s->TopEdge;
+        if(!s || s->Width!=first->Width || s->Height!=first->Height) return FALSE;
+        *y=s->TopEdge;
+    }
+    if(screen==first ? !pbm_is_shown(scr) : prism_screen_bitmap(c,screen)!=scr) return FALSE;
+    *y0=*y<0 ? 0 : *y;*y1=limit;
+    return *y1>*y0;
+}
+
+/* Fewer rows than this of a layer are not worth a refusal, which would have
+ * the whole display composed for a strip at the edge of a dragged screen. */
+#define PIP_CUT_MIN 16
+
+/* Cuts a layer to the lines y0 to y1-1 of the display, its source with it.
+ * FALSE: nothing left to show. The source is rounded down, so that a cut layer
+ * is never shrunk more than the whole one. */
+static BOOL pip_cut(struct PrismOverlay *o,LONG y0,LONG y1)
+{
+    LONG first=o->dstY<y0 ? y0 : o->dstY,end=(LONG)o->dstY+o->dstH,skip,rows;
+    if(end>y1) end=y1;
+    if(first==o->dstY && end==(LONG)o->dstY+o->dstH) return TRUE;
+    if(end<=first) return FALSE;
+    skip=(first-o->dstY)*o->srcH/o->dstH;
+    rows=(end-first)*o->srcH/o->dstH;
+    if(rows<PIP_CUT_MIN) return FALSE;
+    o->srcOff+=(ULONG)skip*o->srcPitch;o->srcH=rows;
+    o->dstY=first;o->dstH=end-first;
+    return TRUE;
+}
+
 /* once a frame (PrismD's loop): a layer the board may show follows its
  * window; while the screen is not the one the board scans out (behind,
- * dragged, composed) it falls back to the compositor */
-void p96_pip_hw_tick(void)
+ * dragged, composed) it falls back to the compositor. A board with setBands
+ * shows it on a screen behind too, cut to what is seen of that screen; bands:
+ * those boards, before the display is laid out, or the others, after it. */
+void p96_pip_hw_tick(BOOL bands)
 {
     struct PrismPIP *p;
     if(!pips) return;
@@ -858,13 +906,14 @@ void p96_pip_hw_tick(void)
         struct PrismOverlay o;
         LONG iw,ih,ix,iy,left,top,width,height,drop;
         UBYTE k;
+        LONG seen0=0,seen1=0;
         WORD clear=1;
-        if(!p->hw || !w) continue;
+        if(!p->hw || !w || (p->source->bd->setBands!=NULL)!=bands) continue;
         scr=pbm_get(w->WScreen->RastPort.BitMap);
         bd=p->source->bd;
         if(!scr || scr->bd!=bd) { pip_hw_off(p); continue; }
         k=scr->card->index;
-        if(ovOwner[k] && ovOwner[k]!=p) continue;     /* the board shows another layer: this one is composed */
+        if(!bands && ovOwner[k] && ovOwner[k]!=p) continue;     /* the board shows another layer: this one is composed */
         if(p->keyPen<0 && (clear=pip_window_clear(w))<0) continue;   /* layer busy: keep what is shown */
         /* a screen dragged down: the overlay goes down with it (it is placed
          * on the display) and stays on, split or composed - the compositor
@@ -872,7 +921,11 @@ void p96_pip_hw_tick(void)
          * drag would hand the compositor frames a card writes in its own
          * layout (ZZPlay's direct overlay: a green box) */
         drop=prism_dragging() && w->WScreen->TopEdge>0 ? w->WScreen->TopEdge : 0;
-        if(!pbm_is_shown(scr) || !clear) { pip_hw_off(p); continue; }
+        if(bands) {
+            /* (the key counts on the front screen only: PrismBoard.setBands) */
+            if(!clear || !pip_seen(scr->card,w->WScreen,scr,&drop,&seen0,&seen1) ||
+               (p->keyPen>=0 && !pbm_is_shown(scr))) { pip_hw_off(p); continue; }
+        } else if(!pbm_is_shown(scr) || !clear) { pip_hw_off(p); continue; }
         iw=w->Width-w->BorderLeft-w->BorderRight;ih=w->Height-w->BorderTop-w->BorderBottom;
         ix=w->LeftEdge+w->BorderLeft;iy=w->TopEdge+w->BorderTop;
         left=ix+p->left+((p->rel&PIPRel_Right)?iw:0);
@@ -880,7 +933,7 @@ void p96_pip_hw_tick(void)
         width=p->width+((p->rel&PIPRel_Width)?iw:0);
         height=p->height+((p->rel&PIPRel_Height)?ih:0);
         /* (dragged down past the display's bottom: the compositor clips it) */
-        if(drop && top+drop+height>scr->h) { pip_hw_off(p); continue; }
+        if(!bands && drop && top+drop+height>scr->h) { pip_hw_off(p); continue; }
         /* the board shows the whole rectangle: one reaching past the window's
          * inner box (negative indents) or starting half way into a YUV pair
          * (an odd clipleft) stays on the compositor, which clips and pairs */
@@ -900,6 +953,13 @@ void p96_pip_hw_tick(void)
         o.screenBpp=scr->bpp;
         if(o.keyed) pen_bytes(scr,p->keyPen,o.key);
         o.dstX=left;o.dstY=top+drop;o.dstW=width;o.dstH=height;
+        if(bands && !pip_cut(&o,seen0,seen1)) {
+            /* out of sight: nothing for the board, nor for the compositor */
+            if(ovOwner[k]==p) { bd->overlayOff(bd);ovOwner[k]=NULL; }
+            if(!p->hwOn) { p->hwOn=1;pipGen++; }
+            continue;
+        }
+        if(bands && ovOwner[k] && ovOwner[k]!=p) { pip_hw_off(p); continue; }
         if(p->hwOn && ovOwner[k]==p && !memcmp(&o,&p->ov,sizeof(o))) continue;
         if(p->hwRetry) { p->hwRetry--; continue; }
         if(bd->overlaySet(bd,&o)) {

@@ -1058,6 +1058,17 @@ static void board_palette(struct PrismCard *c, UWORD first, UWORD count, const U
     c->b->setPalette(c->b, first, count, out);
 }
 
+/* The same for a palette given to setBands: tab a screen's pens, NULL grey */
+void prism_board_colours(struct PrismCard *c, const ULONG *tab, ULONG *out)
+{
+    ULONG i;
+    for (i = 0; i < 256; i++) {
+        ULONG v = tab ? tab[i] : i * 0x010101UL;
+        out[i] = c->hwGamma ? v & 0xffffff :
+            (ULONG)gammaLut[(v >> 16) & 255] << 16 | (ULONG)gammaLut[(v >> 8) & 255] << 8 | gammaLut[v & 255];
+    }
+}
+
 static void push_palette(struct ViewPort *vp)
 {
     ULONG n, i;
@@ -1118,10 +1129,18 @@ struct Screen *prism_display_layers(struct PrismCard *c,struct PBitMap **front,s
     s=prism_back_screen(c,cs->shown->screen);
     if(s) {
         /* a native screen behind: nothing shows through, it stays black */
-        struct PScreen *ps=ps_by_screen(s);
-        if(ps && ps->mode->card==c) { *back=ps->front ? ps->front : ps->pbm;*backTop=s->TopEdge; }
+        if((*back=prism_screen_bitmap(c,s))) *backTop=s->TopEdge;
     }
     return cs->shown->screen;
+}
+
+/* The bitmap a screen shows on card c, NULL for a native one or the other
+ * board's. Lock held. */
+struct PBitMap *prism_screen_bitmap(struct PrismCard *c, struct Screen *s)
+{
+    struct PScreen *ps = ps_by_screen(s);
+    if (!ps || ps->mode->card != c) return NULL;
+    return ps->front ? ps->front : ps->pbm;
 }
 
 /* The screen a drag of s uncovers on card c: the next one behind it,
@@ -4595,10 +4614,11 @@ int main(void)
                 dbg("Picasso96 has started: its bitmaps are left to it from now on\n");
             }
             pbm_flush_shown();
+            p96_pip_hw_tick(TRUE);        /* layers a board shows with its bands */
             present_tick();
             pointer_tick();
             beep_tick();                  /* DisplayBeep's flash is over */
-            p96_pip_hw_tick();            /* layers on a board's overlay follow their windows */
+            p96_pip_hw_tick(FALSE);       /* layers on a board's overlay follow their windows */
             power_tick();                 /* POWERSAVE */
             mirror_tick();                /* MIRRORCHIPSET */
             second_tick();                /* SECONDMONITOR=SCREEN */
