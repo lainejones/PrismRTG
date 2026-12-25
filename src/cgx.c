@@ -236,7 +236,9 @@ BOOL row_from_rgb(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE
         case PF_BGR565LE: fmt = PF_RGB565LE; break;
         case PF_RGB555LE: fmt = PF_BGR555LE; break;
         case PF_BGR555LE: fmt = PF_RGB555LE; break;
-        default: return FALSE;                 /* no big-endian one with blue on top */
+        case PF_RGB565BE: fmt = R16_565BE_BLUE; break;
+        case PF_RGB555BE: fmt = R16_555BE_BLUE; break;
+        default: return FALSE;
         }
     }
     row_to_16(fmt, s, sb, ro, go, bo, NULL, (UWORD *)d, n);

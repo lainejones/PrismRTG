@@ -14,9 +14,13 @@
  * 68020 and up), which then holds a colour in the bits next to its field and
  * green next to its own: a shift and a mask each. rgb16's three byte reads
  * took a 68060 60 us a row of 200 and a 68030 380; this takes 43 and 290. */
-#define R16_555(F) ((F) == PF_RGB555BE || (F) == PF_RGB555LE || (F) == PF_BGR555LE)
-#define R16_BGR(F) ((F) == PF_BGR565LE || (F) == PF_BGR555LE)
-#define R16_BE(F)  ((F) == PF_RGB565BE || (F) == PF_RGB555BE)
+/* The big-endian formats from a source with blue first; no board has these
+ * (row_from_rgb in cgx.c). ro is then the first byte, blue. */
+#define R16_565BE_BLUE 0xfe
+#define R16_555BE_BLUE 0xfd
+#define R16_555(F) ((F) == PF_RGB555BE || (F) == PF_RGB555LE || (F) == PF_BGR555LE || (F) == R16_555BE_BLUE)
+#define R16_BGR(F) ((F) == PF_BGR565LE || (F) == PF_BGR555LE || (F) == R16_565BE_BLUE || (F) == R16_555BE_BLUE)
+#define R16_BE(F)  ((F) == PF_RGB565BE || (F) == PF_RGB555BE || (F) == R16_565BE_BLUE || (F) == R16_555BE_BLUE)
 /* top: the first colour in the bits of its field; mid: green in its own;
  * low: the last colour's byte */
 #define R16_PUT(F, top, mid, low) do { \
@@ -60,6 +64,7 @@ static void row_to_16(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, U
     switch (fmt) {
     L16(PF_RGB565BE) L16(PF_RGB565LE) L16(PF_BGR565LE)
     L16(PF_RGB555BE) L16(PF_RGB555LE) L16(PF_BGR555LE)
+    L16(R16_565BE_BLUE) L16(R16_555BE_BLUE)
     }
 #undef L16
 }

@@ -51,6 +51,21 @@ int main(void)
                         }
                     }
                 }
+    for (f = 0; f < 2; f++)                     /* blue first, big-endian */
+        for (l = 0; l < 3; l++)                 /* BGR, BGRA, ABGR */
+            for (o = 0; o < 4; o++) {
+                UBYTE sb = l ? 4 : 3, bo = l == 2, be = f ? PF_RGB555BE : PF_RGB565BE;
+                const UBYTE *s = src + o;
+                memset(out, 0x5a, sizeof(out));
+                row_to_16(f ? R16_555BE_BLUE : R16_565BE_BLUE, s, sb, bo, bo + 1, bo + 2, NULL, out + 1, 600);
+                assert(out[0] == 0x5a5a && out[601] == 0x5a5a);
+                for (i = 0; i < 600; i++, s += sb)
+                    if (out[i + 1] != rgb16(be, s[bo + 2], s[bo + 1], s[bo])) {
+                        printf("blue first %lu layout %lu offset %lu pixel %lu: %04x\n", (unsigned long)f,
+                               (unsigned long)l, (unsigned long)o, (unsigned long)i, out[i + 1]);
+                        return 10;
+                    }
+            }
     for (k = 0; k < 2; k++)                     /* twice: the tables follow the format */
         for (f = 0; f < 6; f++)
             for (x = 0; x < 65536; x += 4096) {
