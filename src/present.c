@@ -59,6 +59,7 @@ static struct Pres {
     UWORD x_idleTicks;
     /* the drag shown by the card's split instead (split_try) */
     struct PrismBoard *x_splitBd;
+    const struct PBitMap *x_splitFront,*x_splitBack;     /* what it shows */
     struct PBitMap *x_splitFailed;         /* this drag's front couldn't be laid out */
     /* or by its bands (bands_try), with the 8-bit screens' colours */
     struct PrismBoard *x_bandsBd;
@@ -253,13 +254,25 @@ static void bands_off(const struct PBitMap *front)
     bandsBd=NULL;
 }
 
+/* Leaves the split, for the front screen alone. */
+static void split_off(const struct PBitMap *front)
+{
+    struct PrismBoard *bd=splitBd;
+    if (!bd) return;
+    bd->setSplit(bd,0,0,0);
+    if (front && front->inVram && front->bd==bd) bd->setDisplayStart(bd,front->vramOff);
+    splitBd=NULL;
+}
+
 /* A drag shown by the card itself (PrismBoard.setSplit): the lines above
  * the front screen scanned out of the screen behind's own bitmap, the
  * rest out of the front's - nothing composed or copied, a step costs a
  * few register writes. Only when both screens lie in VRAM the way one mode can
  * show them, the screen behind at row 0, and nothing is drawn over them
  * (a PIP, the software pointer); otherwise FALSE and the frame is composed.
- * Leaving the split puts the display back on the front. Lock held. */
+ * FALSE leaves a split of the same two screens on display, as bands_try does:
+ * the caller takes it off when the composed frame is ready, or when there is
+ * none (the front jumped to line 0 meanwhile, seconds on a 68030). Lock held. */
 static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap *back,
                       WORD top,WORD backTop,UWORD width,UWORD height)
 {
@@ -285,7 +298,7 @@ static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap
     if (ok && back->inVram) {
         if (allocated) present_stop(PC);          /* the split shows the screens' own pixels */
         if (bd->setSplit(bd,back->vramOff,front->vramOff,(UWORD)top)) {
-            splitBd=bd; return TRUE;
+            splitBd=bd;P->x_splitFront=front;P->x_splitBack=back;return TRUE;
         }
         /* a board that starts the lower part at VRAM 0 only (a VGA line
          * compare): the front moves there on the drag's first step (a screen
@@ -293,17 +306,15 @@ static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap
         if (front->vramOff && P->x_splitFailed!=front) {
             if (pbm_to_vram0(front) && (back->inVram || pbm_to_vram(back)) && back->vramOff &&
                 bd->setSplit(bd,back->vramOff,0,(UWORD)top)) {
-                splitBd=bd; return TRUE;
+                splitBd=bd;P->x_splitFront=front;P->x_splitBack=back;return TRUE;
             }
             P->x_splitFailed=front;
             if (!front->vramOff) bd->setDisplayStart(bd,0);   /* moved, but no split */
         }
     }
-    if (splitBd) {
-        splitBd->setSplit(splitBd,0,0,0);
-        if (front && front->inVram && front->bd==splitBd) splitBd->setDisplayStart(splitBd,front->vramOff);
-        splitBd=NULL;
-    }
+    /* other screens than it shows: theirs may be freed by now */
+    if (splitBd && (top<=0 || front!=P->x_splitFront || back!=P->x_splitBack || !front->inVram || !back->inVram))
+        split_off(front);
     return FALSE;
 }
 
@@ -426,9 +437,10 @@ static void present_card(void)
     /* The pointer alone is a software sprite (pointer.c), not a reason
      * to compose; while composing, pointer_compose draws it. */
     if (!screen || (!top && !p96_pip_active(screen))) {
-        bands_off(front); present_stop(PC); UNLOCK(); return;
+        bands_off(front); split_off(front); present_stop(PC); UNLOCK(); return;
     }
-    if (!prepare(front,width,height)) { bands_off(front); UNLOCK();return; }
+    if (!prepare(front,width,height)) { bands_off(front); split_off(front); UNLOCK();return; }
+    if (splitBd && !back->inVram) split_off(front);       /* the frame took its place in VRAM */
 
     bs=prism_back_screen(PC,screen);
     frame.rgbTab=front->rgbTab;
@@ -562,6 +574,7 @@ static void present_card(void)
         if (bandsBd) {                   /* the drag's bands make way for this frame */
             bandsBd->setBands(bandsBd,NULL,0);bandsBd=NULL;
         }
+        if (splitBd) { splitBd->setSplit(splitBd,0,0,0);splitBd=NULL; }      /* or its split */
         valid=TRUE;frame.bd->setDisplayStart(frame.bd,frame.vramOff);
         seenScreen=screen;seenFront=front;seenBack=back;seenTop=top;seenBackTop=backTop;
         seenPX=px;seenPY=py;seenPal=paletteGen;seenPip=pipGen;seenHwBand=hwBand;
@@ -569,7 +582,7 @@ static void present_card(void)
         seenBand0=bandY0;seenBand1=bandY1;
         seenAny0=anyY0;seenAny1=anyY1;
         seenBackMod=back ? back->modified : 0;
-    } else { valid=FALSE;bands_off(front); }  /* a failed write: compose the whole next tick */
+    } else { valid=FALSE;bands_off(front);split_off(front); }  /* a failed write: compose the whole next tick */
     UNLOCK();
 }
 

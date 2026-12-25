@@ -48,11 +48,13 @@ struct PrismCard *prism_span_card(WORD x,WORD *ox) { (void)x;*ox=spanOrigin;retu
  * that only restarts the lower part at VRAM 0 */
 static ULONG splitTop,splitBottom,toVram0;
 static UWORD splitLine;
+static ULONG writesAtSplitOff;     /* what was written of a frame when it was taken off */
 static BOOL splitZeroOnly;
 static BOOL set_split(struct PrismBoard *b,ULONG top,ULONG bottom,UWORD line)
 {
     (void)b;
     if (line && splitZeroOnly && bottom) return FALSE;
+    if (!line) writesAtSplitOff=writes;
     splitTop=top;splitBottom=bottom;splitLine=line;return TRUE;
 }
 BOOL pbm_to_vram(struct PBitMap *p) { p->inVram=TRUE;return TRUE; }
@@ -258,6 +260,23 @@ int main(void)
     assert(present_split(&cards[0]) && toVram0==1 && front.vramOff==0 && splitBottom==0 && splitLine==1);
     screenTop=0;present_tick();
     assert(!present_split(&cards[0]) && display==0);
+    /* A PIP opens during the drag: the split stays until the composed frame is
+     * all written; the front is never shown at line 0 in between. */
+    splitZeroOnly=FALSE;front.vramOff=64;back.vramOff=32;screenTop=1;present_tick();
+    assert(present_split(&cards[0]) && splitLine==1 && display!=64);
+    overlay=TRUE;n=writes;starts=0;present_tick();
+    assert(!present_split(&cards[0]) && allocated && splitLine==0 && display==128);
+    assert(writes>n && writesAtSplitOff==writes && starts==1);
+    /* No memory for the frame, or a failed write: back to the front alone. */
+    overlay=FALSE;present_tick();assert(splitLine==1 && !allocated);
+    overlay=TRUE;failWrite=TRUE;present_tick();
+    assert(!present_split(&cards[0]) && splitLine==0 && display==64);failWrite=FALSE;
+    overlay=FALSE;present_tick();assert(splitLine==1 && !allocated);
+    /* The screen behind closed during the drag: its split goes at once. */
+    overlay=nativeBehind=TRUE;n=writes;present_tick();
+    assert(!present_split(&cards[0]) && writesAtSplitOff==n);
+    overlay=nativeBehind=FALSE;screenTop=0;present_tick();
+    assert(!present_split(&cards[0]) && display==64 && !allocated);
     /* A board with bands: the same drag, in two of them. */
     splitZeroOnly=FALSE;board.setBands=set_bands;front.vramOff=64;splitLine=99;
     front.modified=back.modified=1;screenTop=1;n=writes;present_tick();
