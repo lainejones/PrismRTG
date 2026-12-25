@@ -8,6 +8,7 @@
 struct PrismBoard board;
 struct PrismCard cards[MAX_CARDS];
 struct SignalSemaphore lock;
+struct GfxBase *GfxBase=NULL; /* not common: keeps libnix from auto-opening it */
 struct PBitMap *pbmTable[PBM_MAX];
 volatile ULONG prismActivity,pixelGen,paletteGen;
 struct PBitMap *swOn;
