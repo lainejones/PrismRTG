@@ -57,8 +57,9 @@ New in 1.5 beta 12
   screens deeper than 8 bits. Thanks to codewiz.
   Workbench can be larger than its screen mode: choose the size in
   Prefs/ScreenMode, and it scrolls with the mouse. Thanks to flype44.
-  Low Res in Pointer preferences gives a pointer twice as large, and a
-  pointer whose hot spot is not at its corner points at the right place.
+  The standard mouse pointer is twice as large as before. For the small one,
+  open Prefs/Pointer, click on Low Res so that it says High Res, and Save.
+  A pointer whose hot spot is not at its corner points at the right place.
   Thanks to flype44.
   SGrab can grab screens deeper than 8 bits. Thanks to flype44.
   A window opened while the screen flashes (DisplayBeep) keeps its

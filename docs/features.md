@@ -193,8 +193,9 @@ Pointers can be up to 64x64. A pointer image bigger than the board's sprite
 (the ZZ9000's and the Z3660's are 32x48; the Cirrus cursor is 64x64) is drawn by the
 software pointer instead of being cut, so the large pointers of the OS
 3.2 preferences, and programs' own through pointerclass, show whole.
-A "Low Res" pointer of those preferences is drawn double, two screen pixels
-a pixel, easier to see on a large screen.
+A "Low Res" pointer of those preferences, as the standard one is, is drawn
+double, two screen pixels a pixel, easier to see on a large screen. For the
+small pointer choose High Res there (Prefs/Pointer) and Save.
 
 ## Video layers
 
