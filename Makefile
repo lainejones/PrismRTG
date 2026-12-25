@@ -142,6 +142,7 @@ TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmr
 $(foreach t,$(TOOLS),$(eval $(call prog,$(t),tools/$(t).c)))
 $(eval $(call prog,cgxbench,tools/cgxbench.c,,-lm))
 $(eval $(call prog,syscheck,tools/syscheck.c,,))
+$(eval $(call prog,sizecheck,tools/sizecheck.c,,))
 $(eval $(call prog,alphabench,tools/alphabench.c,,-lm))
 $(eval $(call prog,muitime,tools/muitime.c,,-lm))
 $(eval $(call prog,vlayertest,tools/vlayertest.c tools/cgxvideo_stubs.S))
