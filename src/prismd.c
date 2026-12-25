@@ -1466,6 +1466,36 @@ static BOOL show_card(UBYTE k)
     return FALSE;
 }
 
+/* Intuition gives a screen it opens the DisplayClip of the screen in front, and
+ * at times gives it to the others too: right for one chipset monitor, whose
+ * modes all fill the same display, wrong for modes of different sizes. The
+ * mouse then stays within the smaller screen's size once the larger one is in
+ * front, and Intuition scrolls that one. Each gets its own mode's size back,
+ * before Intuition works the mouse limits out. An oversized screen keeps what
+ * its scrolling was set up with. Lock held. */
+static void own_clip(struct PScreen *ps, struct ViewPort *vp)
+{
+    struct ViewPortExtra *vpe = vp->ColorMap ? vp->ColorMap->cm_vpe : NULL;
+
+    if (!ps || !vpe || ps->autoscroll)
+        return;
+    vpe->DisplayClip.MinX = vpe->DisplayClip.MinY = 0;
+    vpe->DisplayClip.MaxX = ps->mode->m.width - 1;
+    vpe->DisplayClip.MaxY = ps->mode->m.height - 1;
+}
+
+/* With DRAGGING=ON Intuition also lets the user drag a screen sideways when it
+ * is narrower than the one in front, as the chipset could show it. A board
+ * starts every screen at column 0: with another LeftEdge the clicks land beside
+ * what is seen, and the pointer can't reach the screen's right edge. So the
+ * screen goes back to column 0, where Intuition takes it from for the next
+ * step. A negative LeftEdge is an oversized screen's autoscroll. Lock held. */
+static void own_column(struct Screen *s)
+{
+    if (s->LeftEdge > 0)
+        s->LeftEdge = s->ViewPort.DxOffset = 0;
+}
+
 /* Make the boards follow the screens: each shows its own front screen,
  * and the pointer is on the board of the screen in front of all. */
 static void update_display(void)
@@ -1476,6 +1506,11 @@ static void update_display(void)
     UBYTE k;
 
     LOCK();
+    for (ps = pscreens; ps; ps = ps->next)
+        if (ps->screen) {
+            own_clip(ps, &ps->screen->ViewPort);
+            own_column(ps->screen);
+        }
     ps = ps_by_screen(s);
     dbg("LoadView: front %lx %s\n", (ULONG)s, ps ? "PRISM" : "native");
     for (k = 0; k < ncards; k++)
@@ -1876,6 +1911,11 @@ ULONG P_MakeVPort(struct View *v __asm("a0"), struct ViewPort *vp __asm("a1"))
 {
     ULONG r;
     ENTER();
+    if (v == &IntuitionBase->ViewLord && vp_is_prism(vp)) {
+        LOCK();
+        own_clip(ps_by_vp(vp), vp);
+        UNLOCK();
+    }
     /* Prism viewports have no copper list: the card does the display */
     r = vp_is_prism(vp) ? MVP_OK : c_a0a1(o_MakeVPort, GfxBase, v, vp);
     LEAVE();
