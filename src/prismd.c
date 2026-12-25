@@ -56,6 +56,7 @@
 #include "prismboard.h"
 #include "prism.h"
 #include "prismint.h"
+#include "p96api.h"
 #include "driver_module.h"
 #include "prefs.h"
 
@@ -742,6 +743,7 @@ struct PScreen {
     BOOL             autoscroll;     /* bigger than its mode: the display
                                         shows rx,ry into it (ScrollVPort) */
     WORD             rx, ry;
+    BOOL             noSprite;       /* P96SA_NoSprite: no pointer on it */
 };
 
 /* A screen opened without an explicit SA_DisplayID (Workbench!) gets its
@@ -752,6 +754,7 @@ static struct {
     struct Task     *task;
     struct ModeRec  *mr;
     struct PScreen  *ps;
+    BOOL             noSprite;
 } pending;
 
 static void pending_saw(struct ModeRec *mr)
@@ -1684,6 +1687,7 @@ static void update_display(void)
         (ULONG)ps, (LONG)changed[0], (LONG)changed[1], ptrOn ? (LONG)ptrOn->index : -1L);
     if (ps && cst[ps->mode->card->index].shown == ps) {
         struct PrismCard *c = ps->mode->card;
+        pointer_bar(ps->noSprite);
         if (changed[c->index] || ptrOn != c) {
             pointer_on(&s->ViewPort, c);
             ptrOn = c;
@@ -1692,6 +1696,7 @@ static void update_display(void)
         if (intuition_scrolls(ps) && prism_autoscroll(c, 0, 0))
             pointerPending = 1;
     } else if (mir.s && s == mir.s) {
+        pointer_bar(FALSE);
         if (changed[0] || ptrOn != &cards[0]) {
             pointer_on(&s->ViewPort, &cards[0]);
             ptrOn = &cards[0];
@@ -2338,6 +2343,7 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
     ps->mode = mr;
     ps->depth = depth;
     ps->intuitionOwns = TRUE;
+    ps->noSprite = pending.noSprite;
     ps->autoscroll = big;
     span_place(ps);
     LOCK();
@@ -2359,6 +2365,7 @@ static BOOL pending_begin(void)
         pending.task = FindTask(NULL);
         pending.mr = NULL;
         pending.ps = NULL;
+        pending.noSprite = FALSE;
         ok = TRUE;
     }
     Permit();
@@ -2438,9 +2445,9 @@ static struct Screen *open_prism_screen(struct ModeRec *mr, struct NewScreen *ns
     struct PScreen *ps;
     struct Screen *s;
     ULONG w = mr->m.width, h = mr->m.height, depth, rw, rh;
-    BOOL big = FALSE;
-
-    BOOL viaHook;
+    BOOL big = FALSE, viaHook;
+    /* not an Intuition tag: p96OpenScreenTagList passes it on (p96.c) */
+    BOOL noSprite = tag_data(tags, ext, P96SA_NoSprite, FALSE) != 0;
 
     depth = tag_data(tags, ext, SA_Depth, ns ? ns->Depth : 8);
     if (depth < 1) depth = 1;
@@ -2466,6 +2473,7 @@ static struct Screen *open_prism_screen(struct ModeRec *mr, struct NewScreen *ns
      * If another open is being watched, fall back to SA_BitMap. */
     if (!big && (viaHook = pending_begin())) {
         pending.mr = mr;
+        pending.noSprite = noSprite;
         ps = NULL;
         goto tags;
     }
@@ -2475,6 +2483,7 @@ static struct Screen *open_prism_screen(struct ModeRec *mr, struct NewScreen *ns
         return NULL;
     ps->mode = mr;
     ps->depth = depth;
+    ps->noSprite = noSprite;
     ps->autoscroll = big;
     span_place(ps);
 
@@ -4578,6 +4587,7 @@ int main(void)
     STAGE("installing patches");
     console_stack();
     low_sites();
+    mask_probe();
     install();
     STAGE("patches in");
     wb_mode_fallback();               /* a board missing: Workbench on the card all the same */

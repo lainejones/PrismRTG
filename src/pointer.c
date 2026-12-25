@@ -36,6 +36,7 @@ static UBYTE image[CURSOR_SIZE * CURSOR_SIZE];   /* unshifted, pens 0..3   */
 static UBYTE shifted[CURSOR_SIZE * CURSOR_SIZE];
 static UBYTE colours[9];
 static BOOL  haveImage, on;
+static BOOL  barred;             /* the screen in front asked for no pointer */
 static volatile BOOL dirtyImage, dirtyPos;
 volatile WORD posX, posY;     /* sprite position on the display (prismint.h) */
 /* a mirrored chipset screen (MIRRORCHIPSET): the pointer follows that screen's
@@ -144,7 +145,7 @@ static BOOL pointer_software(void)
 {
     /* the card's cursor during a drag too: drawn into the composed frame,
      * the pointer cost 64 full rows read back and written per step */
-    if (!on) return FALSE;
+    if (!on || barred) return FALSE;
     return prism_software_pointer() || !(PB->flags & PBF_HW_CURSOR) ||
         !PB->cursorImage || !PB->cursorShow || !PB->cursorMove || !image_fits();
 }
@@ -153,7 +154,7 @@ static BOOL pointer_software(void)
  * carries the pointer. */
 static BOOL hardware_pointer(void)
 {
-    return (PB->flags & PBF_HW_CURSOR) && PB->cursorImage &&
+    return !barred && (PB->flags & PBF_HW_CURSOR) && PB->cursorImage &&
         PB->cursorShow && PB->cursorMove && !prism_software_pointer() && image_fits() &&
         (!pointer_software() || !present_ready(ptrCard));
 }
@@ -339,7 +340,7 @@ static void sw_move(struct PBitMap *p)
 static void sw_tick(void)
 {
     struct PBitMap *p = prism_display_bitmap(ptrCard);
-    BOOL want = on && haveImage && !hardware_pointer() && !present_ready(ptrCard) &&
+    BOOL want = on && !barred && haveImage && !hardware_pointer() && !present_ready(ptrCard) &&
         p && !p->locks && !(p->bd->flags & PBF_PRESENT);
     if (!want) {
         sw_hide();
@@ -480,6 +481,14 @@ static void apply(void)
     }
     PB->cursorMove(PB, x, y);
     dirtyPos = FALSE;
+}
+
+/* The screen in front has a pointer, or was opened with P96SA_NoSprite and
+ * has none, drawn by the board or by us. Positions are followed all the
+ * same (an oversized screen scrolls by them). Before pointer_on; lock held. */
+void pointer_bar(BOOL none)
+{
+    barred = none;
 }
 
 /* A Prism screen came to the front, on card c (lock held). */

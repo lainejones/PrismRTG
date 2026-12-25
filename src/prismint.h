@@ -345,6 +345,8 @@ static inline __attribute__((always_inline)) enum PrismResult pbm_expand(struct 
 /* prismd.c: is it the bitmap the card shows; a bitmap is going away */
 BOOL            pbm_is_shown(struct PBitMap *p);
 void            pbm_gone(struct PBitMap *p);
+/* render.c: how graphics.library steps a mask's rows (before the patches) */
+void mask_probe(void);
 /* render.c: paint a whole bitmap one pen (caller holds lock) */
 void            pbm_fill_pen(struct PBitMap *p, UBYTE pen);
 
@@ -376,6 +378,7 @@ void pointer_on(struct ViewPort *vp, struct PrismCard *c);   /* lock held */
 extern volatile UBYTE pointerPending;        /* a move waits for the lock  */
 void pointer_catchup(void);                  /* lock NOT held: apply it    */
 void pointer_off(void);                      /* lock held                 */
+void pointer_bar(BOOL none);                 /* lock held: no pointer on this screen */
 void pointer_colours(struct ViewPort *vp);   /* lock held                 */
 void pointer_compose(struct PBitMap *, WORD);
 void present_tick(void);

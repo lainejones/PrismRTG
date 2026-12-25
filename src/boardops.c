@@ -83,8 +83,7 @@ enum PrismResult board_planar(struct PrismBoard *b,const struct PrismPlanar *s,
     if (!s || !s->bitmap || !s->bitmap->Depth || s->bitmap->Depth>8 ||
         !board_rect(d,dx,dy,w,h) || !ready(b,d) || !b->ops || !b->ops->planar)
         return PR_DECLINED;
-    row=s->bitmap->BytesPerRow;
-    if (s->bitmap->Flags & BMF_INTERLEAVED) row/=s->bitmap->Depth;
+    row=plane_row(s->bitmap);
     if ((ULONG)sx+w>row*8 || (ULONG)sy+h>s->bitmap->Rows) return PR_DECLINED;
     return finish(b,b->ops->planar(b,s,d,sx,sy,dx,dy,w,h,minterm,mask));
 }
@@ -99,8 +98,7 @@ enum PrismResult board_planar_mask(struct PrismBoard *b,const struct PrismPlanar
     /* a driver built before the operation existed has a shorter table */
     if (!b->ops || offsetof(struct PrismOps, planarMask) >= b->opsSize || !b->ops->planarMask)
         return PR_DECLINED;
-    row=s->bitmap->BytesPerRow;
-    if (s->bitmap->Flags & BMF_INTERLEAVED) row/=s->bitmap->Depth;
+    row=plane_row(s->bitmap);
     if ((ULONG)sx+w>row*8 || (ULONG)sy+h>s->bitmap->Rows) return PR_DECLINED;
     return finish(b,b->ops->planarMask(b,s,d,sx,sy,dx,dy,w,h,mask,mplane,mbpr));
 }

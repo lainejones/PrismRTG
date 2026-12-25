@@ -133,10 +133,7 @@ static void surf_from(struct BitMap *bm, struct PBitMap *p, struct Surf *s)
         s->w = p->w;
         s->h = p->h;
     } else {
-        /* an interleaved bitmap's BytesPerRow spans all its planes */
-        UWORD planeBytes = bm->BytesPerRow;
-        if ((bm->Flags & BMF_INTERLEAVED) && bm->Depth)
-            planeBytes /= bm->Depth;
+        UWORD planeBytes = plane_row(bm);
         s->pix = NULL;
         s->bpr = planeBytes;
         s->bpp = 0;
@@ -1150,10 +1147,10 @@ static UBYTE shadowRows[MAXW / 8];       /* rows converted in so far       */
 
 BOOL bm_foreign(const struct BitMap *bm)
 {
-    return bm && !(bm->Flags & (BMF_PRISM | BMF_INTERLEAVED)) && bm->Planes[0] &&
+    return bm && !(bm->Flags & BMF_PRISM) && bm->Planes[0] &&
            bm->Planes[0] != (PLANEPTR)-1 && (ULONG)bm->Planes[0] >= chipTop &&
            bm->Depth >= 1 && bm->Depth <= 8 && bm->BytesPerRow && bm->Rows &&
-           (ULONG)bm->BytesPerRow * 8 <= MAXW && bm->Rows <= MAXW;
+           (ULONG)plane_row(bm) * 8 <= MAXW && bm->Rows <= MAXW;
 }
 
 /* Rows y0..y1 of the copy are about to be used: bring them in. */
@@ -1176,7 +1173,7 @@ static LONG foreign(LONG (*h)(struct Regs *), struct Regs *r, struct RastPort *r
 {
     struct BitMap *bm = rp->BitMap;
     struct Layer *L = rp->Layer;
-    UWORD w = bm->BytesPerRow * 8, hgt = bm->Rows;
+    UWORD w = plane_row(bm) * 8, hgt = bm->Rows;
     struct Surf d;
     LONG res;
     WORD y;
@@ -3642,6 +3639,36 @@ static WORD maskRuns[MAXW + 2], maskRuns2[MAXW + 2];
 /* and below this many pixels a band of planes is quicker converted here */
 #define MASK_HW_PLANAR 256
 
+/* How far apart BltMaskBitMapRastPort takes the mask's rows when the source
+ * is interleaved: the source's BytesPerRow (the mask is interleaved like it),
+ * but from OS 3.1.4 on one plane's row if the source is a bitmap AllocBitMap
+ * made interleaved. Programs expect what the system they run on does, so ask
+ * it once, before the patches are in: a blit of set bits through a mask with
+ * the second row set, if rows are a plane apart. */
+static BOOL maskPlaneRows;
+
+void mask_probe(void)
+{
+    struct BitMap *s = AllocBitMap(16, 4, 2, BMF_INTERLEAVED, NULL), *d = AllocBitMap(16, 4, 1, BMF_CLEAR, NULL);
+    UWORD row = s ? plane_row(s) : 0;
+    UBYTE *m = AllocMem(4 * 2 * 16, MEMF_CHIP | MEMF_CLEAR);
+    struct RastPort rp;
+
+    if (s && d && m && row <= 16 && row < s->BytesPerRow) {
+        memset(s->Planes[0], 0xff, s->BytesPerRow * 4);
+        memset(m + row, 0xff, 2);
+        InitRastPort(&rp);
+        rp.BitMap = d;
+        BltMaskBitMapRastPort(s, 0, 0, &rp, 0, 0, 16, 4, 0xe0, m);
+        WaitBlit();
+        maskPlaneRows = d->Planes[0][d->BytesPerRow] != 0;
+    }
+    dbg("masks of interleaved bitmaps: rows %s apart\n", maskPlaneRows ? "a plane" : "all planes");
+    if (m) FreeMem(m, 4 * 2 * 16);
+    if (d) FreeBitMap(d);
+    if (s) FreeBitMap(s);
+}
+
 /* The masked part of blit_cb, out of line: inlined it made blit_cb's
  * frame 64 bytes bigger on every blit's path, past the stack budget
  * (tests/stack_audit.sh). */
@@ -3656,9 +3683,9 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
     UBYTE planes;
 
     /* Masked: the mask plane has one plane's worth of rows - the source's
-     * plane stride if planar, the planar row size of its width if chunky.
-     * Where the mask is set the minterm applies as in BltBitMap; elsewhere
-     * the destination stays. The documented "copy through mask" minterm
+     * plane stride if planar (but see mask_probe), the planar row size of its
+     * width if chunky.
+     * The documented "copy through mask" minterm
      * (ABC|ABNC|ANBC) = 0xE0 means copy, and the documented "invert through
      * mask" minterm ANBC = 0x20 writes the inverted source (icon.library's
      * selected image without one of its own: as a minterm on the cleared
@@ -3667,8 +3694,11 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
     direct = b->src.bpp >= 2;
     planes = src_planes(&b->src);
     mbpr = b->src.pix ? (((ULONG)b->src.w + 15) >> 4) << 1 : b->src.bpr;
+    if (!b->src.pix && mbpr != b->src.bm->BytesPerRow &&
+        !(maskPlaneRows && (GetBitMapAttr(b->src.bm, BMA_FLAGS) & BMF_INTERLEAVED)))
+        mbpr = b->src.bm->BytesPerRow;
     if (w > MAXW) w = MAXW;
-    if ((b->mt == 0xe0 || (b->mt & 0xf0) == 0xc0) &&
+    if (((b->mt & 0xf0) == 0xe0 || (b->mt & 0xf0) == 0xc0) &&
         (d.bpp >= 2 || (b->mask == 0xff && (direct || planes == 0xff)))) {
         /* A copy through the mask (icons): the mask in runs, the source read
          * over the span they cover, and only the runs written - the
@@ -3800,75 +3830,67 @@ static __attribute__((noinline)) void blit_masked(struct BlitCtx *b, struct PBit
         }
         return;
     }
+    /* everything else: what the minterm picks for the pixels in the mask (its
+     * two high bits) and for those around it (the next two; the rest don't
+     * count), as graphics.library does it: 0 the source inverted, 1 the
+     * screen inverted, 2 the screen, 3 the source (tools/maskcheck.c TABLE).
+     * But 0xC0 is a copy that leaves the surroundings alone, where the ROM
+     * puts the source inverted: nobody means that. */
+    UBYTE in = b->mt >> 6, around = (b->mt & 0xf0) == 0xc0 ? 2 : (b->mt >> 4) & 3;
     for (y = 0; y < h; y++) {
         const UBYTE *mrow = b->amask + (ULONG)(sy + y) * mbpr;
-        BOOL copy = (b->mt == 0xe0 || (b->mt & 0xf0) == 0xc0);
-        BOOL invert = (b->mt == 0x20);
         if (sy + y < 0 || sy + y >= b->src.h || by0 + y >= d.h)
             continue;
         for (x = 0; x < w; x++) {
             WORD xx = sx + x;
-            rowC[x] = (xx >= 0 && xx < b->src.w && (mrow[xx >> 3] & (0x80 >> (xx & 7))));
+            rowC[x] = xx < 0 || xx >= b->src.w ? 2 : (mrow[xx >> 3] & (0x80 >> (xx & 7))) ? in : around;
         }
-        if (d.bpp == 2) {
-            UWORD *drow = (UWORD *)(d.pix + (ULONG)(by0 + y) * d.bpr) + bx0;
-            if (invert && !direct) {
-                surf_read(&b->src, sx, sy + y, w, rowA);
-                for (x = 0; x < w; x++)
-                    wA[x] = d.penTab ? d.penTab[rowA[x] ^ planes] : rowA[x] ^ planes;
-            } else
-                surf_read16(&b->src, sx, sy + y, w, wA, d.penTab, d.fmt);
-            if (invert) {
-                if (direct)
-                    for (x = 0; x < w; x++)
-                        wA[x] = ~wA[x];
-            } else if (!copy) {
-                CopyMem(drow, wB, w * 2);
-                combine16(wA, wB, wA, w, b->mt);
-            }
+        if (!direct || d.bpp == 1) {
+            surf_read(&b->src, sx, sy + y, w, rowA);
             for (x = 0; x < w; x++)
-                if (rowC[x])
-                    drow[x] = wA[x];
-        } else if (d.bpp >= 3) {
-            /* true colour: masked copy or invert (other minterms act as copy) */
-            UBYTE *dp = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp;
+                if (!rowC[x])
+                    rowA[x] ^= direct ? 0xff : planes;
+        }
+        if (d.bpp == 1) {
+            /* only the source's planes are written, the others stay (a
+             * direct colour source read as pens: all of them) */
+            surf_read(&d, bx0, by0 + y, w, rowB);
+            for (x = 0; x < w; x++)
+                if (rowC[x] == 2)
+                    rowA[x] = rowB[x];
+                else if (rowC[x] == 1)
+                    rowA[x] = ~rowB[x];
+            surf_write(&d, bx0, by0 + y, w, rowA, b->mask & (direct ? 0xff : planes));
+        } else if (d.bpp == 2) {
+            UWORD *drow = (UWORD *)(d.pix + (ULONG)(by0 + y) * d.bpr) + bx0;
+            if (direct)
+                surf_read16(&b->src, sx, sy + y, w, wA, d.penTab, d.fmt);
+            for (x = 0; x < w; x++)
+                switch (rowC[x]) {
+                case 0: drow[x] = direct ? (UWORD)~wA[x] : d.penTab ? d.penTab[rowA[x]] : rowA[x]; break;
+                case 1: drow[x] = ~drow[x]; break;
+                case 3: drow[x] = direct ? wA[x] : d.penTab ? d.penTab[rowA[x]] : rowA[x]; break;
+                }
+        } else {
+            /* true colour: made in fast RAM (rowW is rgbRow, in place), then
+             * the stretches that change copied out whole, as the copy above */
+            UBYTE *dp = d.pix + (ULONG)(by0 + y) * d.bpr + (ULONG)bx0 * d.bpp, *wp = rowW;
             const ULONG *ptab = b->src.rgbTab ? b->src.rgbTab : d.rgbTab;
-            ULONG inv = invert && direct ? 0xffffff : 0;
-            if (invert && !direct) {
-                surf_read(&b->src, sx, sy + y, w, rowA);
-                for (x = 0; x < w; x++)
-                    rgbRow[x] = pen_rgb(ptab, rowA[x] ^ planes);
-            } else
+            if (direct)
                 surf_rgb(&b->src, sx, sy + y, w, rgbRow, ptab);
-            /* made in fast RAM (rowW is rgbRow, in place), then the set
-             * stretches copied out whole, as the copy above */
-            {
-                UBYTE *wp = rowW;
-                for (x = 0; x < w; x++, wp += d.bpp)
-                    pf_put(d.fmt, rgbRow[x] ^ inv, wp);
-            }
+            else
+                for (x = 0; x < w; x++)
+                    rgbRow[x] = pen_rgb(ptab, rowA[x]);
+            for (x = 0; x < w; x++, wp += d.bpp)
+                pf_put(d.fmt, rowC[x] == 1 ? pf_get(d.fmt, dp + (ULONG)x * d.bpp) ^ 0xffffff :
+                       rowC[x] == 0 && direct ? rgbRow[x] ^ 0xffffff : rgbRow[x], wp);
             for (x = 0; x < w; ) {
                 WORD x0;
-                if (!rowC[x]) { x++; continue; }
-                for (x0 = x; x < w && rowC[x]; x++)
+                if (rowC[x] == 2) { x++; continue; }
+                for (x0 = x; x < w && rowC[x] != 2; x++)
                     ;
                 CopyMem(rowW + (ULONG)x0 * d.bpp, dp + (ULONG)x0 * d.bpp, (ULONG)(x - x0) * d.bpp);
             }
-        } else {
-            surf_read(&b->src, sx, sy + y, w, rowA);
-            surf_read(&d, bx0, by0 + y, w, rowB);
-            /* only the source's planes are written, the others stay (a
-             * direct colour source read as pens: all of them) */
-            UBYTE wmask = b->mask & (direct ? 0xff : planes);
-            if (invert) {
-                for (x = 0; x < w; x++)
-                    rowA[x] ^= direct ? 0xff : planes;
-            } else if (!copy)
-                combine2(rowA, rowB, rowA, w, b->mt);
-            for (x = 0; x < w; x++)
-                if (!rowC[x])
-                    rowA[x] = rowB[x];
-            surf_write(&d, bx0, by0 + y, w, rowA, wmask);
         }
     }
 }

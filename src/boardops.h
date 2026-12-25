@@ -113,4 +113,15 @@ enum PrismResult board_ellipse(struct PrismBoard *, const struct PrismSurface *,
     WORD, WORD, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG);
 enum PrismResult board_pattern(struct PrismBoard *, const struct PrismSurface *,
     UWORD, UWORD, UWORD, UWORD, const UWORD *, UWORD, UWORD, UWORD, ULONG, ULONG, BOOL);
+/* The bytes of one plane's row. An interleaved bitmap's BytesPerRow spans
+ * all its planes; graphics.library doesn't mark it in Flags (GetBitMapAttr
+ * works it out), what tells it is the planes lying a row apart. */
+static inline ULONG plane_row(const struct BitMap *bm)
+{
+    ULONG row = bm->BytesPerRow, one;
+    if (bm->Depth < 2)
+        return row;
+    one = (ULONG)bm->Planes[1] - (ULONG)bm->Planes[0];
+    return one < row && one * bm->Depth == row ? one : row;
+}
 #endif

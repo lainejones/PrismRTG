@@ -457,7 +457,7 @@ static const Tag saMap[] = {
 
 static struct Screen *P_OpenScreenTagList(struct TagItem *tags __asm("a0"))
 {
-    struct TagItem out[NSA + 8], *ti, *tl = tags;
+    struct TagItem out[NSA + 10], *ti, *tl = tags;
     ULONG n = 0, id = INVALID_ID, w = 640, h = 480, depth = 8, fmt = RGBFB_NONE;
     BOOL haveW = FALSE, haveH = FALSE;
     struct Screen *s;
@@ -475,12 +475,15 @@ static struct Screen *P_OpenScreenTagList(struct TagItem *tags __asm("a0"))
         case P96SA_Depth:     depth = ti->ti_Data; break;
         case P96SA_DisplayID: id = ti->ti_Data; break;
         case P96SA_RGBFormat: fmt = ti->ti_Data; break;
+        case P96SA_NoSprite:             /* open_prism_screen looks for it; Intuition skips it */
+            if (n < NSA + 4) { out[n].ti_Tag = P96SA_NoSprite; out[n++].ti_Data = ti->ti_Data; }
+            break;
         case P96SA_Exclusive:
-            out[n].ti_Tag = SA_Exclusive; out[n++].ti_Data = ti->ti_Data;
+            if (n < NSA + 4) { out[n].ti_Tag = SA_Exclusive; out[n++].ti_Data = ti->ti_Data; }
             break;
         default:
-            if (k < NSA) { out[n].ti_Tag = saMap[k]; out[n++].ti_Data = ti->ti_Data; }
-            /* NoSprite, NoMemory, RenderFunc, SaveFunc, UserData, Alignment,
+            if (k < NSA && n < NSA + 4) { out[n].ti_Tag = saMap[k]; out[n++].ti_Data = ti->ti_Data; }
+            /* NoMemory, RenderFunc, SaveFunc, UserData, Alignment,
              * FixedScreen, ConstantBytesPerRow, ConstantByteSwapping: Prism
              * screens have fixed rows and byte order anyway */
         }
