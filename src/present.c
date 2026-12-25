@@ -60,6 +60,7 @@ static struct Pres {
     /* the drag shown by the card's split instead (split_try) */
     struct PrismBoard *x_splitBd;
     const struct PBitMap *x_splitFront,*x_splitBack;     /* what it shows */
+    ULONG x_splitTop;               /* where the lines above lie in VRAM */
     struct PBitMap *x_splitFailed;         /* this drag's front couldn't be laid out */
     /* or by its bands (bands_try), with the 8-bit screens' colours */
     struct PrismBoard *x_bandsBd;
@@ -264,6 +265,15 @@ static void split_off(const struct PBitMap *front)
     splitBd=NULL;
 }
 
+/* Is what the split shows of the screen behind still in VRAM? The frame may
+ * have driven it out (a 2 MB card; a PIP reserves its frame when it attaches):
+ * in the very same place its lines above come out the same, so they may stay. */
+static BOOL split_backed(const struct PBitMap *front,const struct PBitMap *back)
+{
+    return back->inVram ? back->vramOff==P->x_splitTop :
+        allocated && frame.vramOff==P->x_splitTop && frame.bpr==front->bpr;
+}
+
 /* A drag shown by the card itself (PrismBoard.setSplit): the lines above
  * the front screen scanned out of the screen behind's own bitmap, the
  * rest out of the front's - nothing composed or copied, a step costs a
@@ -298,7 +308,7 @@ static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap
     if (ok && back->inVram) {
         if (allocated) present_stop(PC);          /* the split shows the screens' own pixels */
         if (bd->setSplit(bd,back->vramOff,front->vramOff,(UWORD)top)) {
-            splitBd=bd;P->x_splitFront=front;P->x_splitBack=back;return TRUE;
+            splitBd=bd;P->x_splitFront=front;P->x_splitBack=back;P->x_splitTop=back->vramOff;return TRUE;
         }
         /* a board that starts the lower part at VRAM 0 only (a VGA line
          * compare): the front moves there on the drag's first step (a screen
@@ -306,14 +316,15 @@ static BOOL split_try(struct Screen *screen,struct PBitMap *front,struct PBitMap
         if (front->vramOff && P->x_splitFailed!=front) {
             if (pbm_to_vram0(front) && (back->inVram || pbm_to_vram(back)) && back->vramOff &&
                 bd->setSplit(bd,back->vramOff,0,(UWORD)top)) {
-                splitBd=bd;P->x_splitFront=front;P->x_splitBack=back;return TRUE;
+                splitBd=bd;P->x_splitFront=front;P->x_splitBack=back;P->x_splitTop=back->vramOff;return TRUE;
             }
             P->x_splitFailed=front;
             if (!front->vramOff) bd->setDisplayStart(bd,0);   /* moved, but no split */
         }
     }
     /* other screens than it shows: theirs may be freed by now */
-    if (splitBd && (top<=0 || front!=P->x_splitFront || back!=P->x_splitBack || !front->inVram || !back->inVram))
+    if (splitBd && (top<=0 || front!=P->x_splitFront || back!=P->x_splitBack || !front->inVram ||
+                    !split_backed(front,back)))
         split_off(front);
     return FALSE;
 }
@@ -440,7 +451,7 @@ static void present_card(void)
         bands_off(front); split_off(front); present_stop(PC); UNLOCK(); return;
     }
     if (!prepare(front,width,height)) { bands_off(front); split_off(front); UNLOCK();return; }
-    if (splitBd && !back->inVram) split_off(front);       /* the frame took its place in VRAM */
+    if (splitBd && !split_backed(front,back)) split_off(front);
 
     bs=prism_back_screen(PC,screen);
     frame.rgbTab=front->rgbTab;

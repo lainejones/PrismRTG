@@ -48,6 +48,8 @@ struct PrismCard *prism_span_card(WORD x,WORD *ox) { (void)x;*ox=spanOrigin;retu
  * that only restarts the lower part at VRAM 0 */
 static ULONG splitTop,splitBottom,toVram0;
 static UWORD splitLine;
+/* A 2 MB card: the frame drives the screen behind out of VRAM, and lies at frameAt. */
+static BOOL evictBack; static LONG frameAt=128;
 static ULONG writesAtSplitOff;     /* what was written of a frame when it was taken off */
 static BOOL splitZeroOnly;
 static BOOL set_split(struct PrismBoard *b,ULONG top,ULONG bottom,UWORD line)
@@ -104,7 +106,7 @@ void p96_pip_compose(struct PBitMap *p,struct Screen *s,WORD top,WORD sk0,WORD s
 }
 LONG vram_alloc(struct PrismCard *c,ULONG size,UBYTE fmt,ULONG pitch,UWORD w,UWORD h)
 { (void)fmt;(void)pitch;(void)w;(void)h;assert(size==16);allocations++;return failAllocate ? -1 : 128; }
-void vram_free(struct PrismCard *c,ULONG off) { (void)c; assert(off==128);frees++; }
+void vram_free(struct PrismCard *c,ULONG off) { (void)c; assert((off==128 || off==(ULONG)frameAt));frees++; }
 /* render.c's nearest pen (same weighting), without linking the renderer. */
 UBYTE pen_nearest(const ULONG *tab,ULONG c)
 {
@@ -121,7 +123,12 @@ UBYTE pen_nearest(const ULONG *tab,ULONG c)
 }
 /* No other bitmaps to evict here, so this is vram_alloc (as in bitmap.c). */
 LONG vram_get_size(struct PrismCard *c,ULONG size,UBYTE fmt,ULONG pitch,UWORD w,UWORD h,struct PBitMap *keep)
-{ (void)keep;return vram_alloc(c,size,fmt,pitch,w,h); }
+{
+    LONG off=vram_alloc(c,size,fmt,pitch,w,h);
+    (void)keep;
+    if (off<0 || !evictBack) return off;
+    back.inVram=FALSE;return frameAt;
+}
 void pbm_surface(const struct PBitMap *p,struct PrismSurface *s)
 { s->offset=p->vramOff;s->allocation=p->bpr*p->h; }
 BOOL pbm_upload(struct PBitMap *p)
@@ -272,6 +279,19 @@ int main(void)
     overlay=TRUE;failWrite=TRUE;present_tick();
     assert(!present_split(&cards[0]) && splitLine==0 && display==64);failWrite=FALSE;
     overlay=FALSE;present_tick();assert(splitLine==1 && !allocated);
+    /* The frame in the screen behind's place in VRAM: the split stays until
+     * it is written. Anywhere else, what the split shows is gone: off first. */
+    evictBack=overlay=TRUE;frameAt=32;n=writes;present_tick();
+    assert(allocated && splitLine==0 && display==32 && writes>n && writesAtSplitOff==writes);
+    overlay=FALSE;present_tick();assert(splitLine==1 && !allocated && back.inVram);
+    overlay=TRUE;frameAt=128;back.vramOff=32;n=writes;present_tick();
+    assert(allocated && splitLine==0 && display==128 && writes>n && writesAtSplitOff==n);
+    overlay=FALSE;present_tick();assert(splitLine==1 && !allocated);
+    /* The same with the frame reserved beforehand, as a PIP does on attaching. */
+    back.vramOff=frameAt=32;assert(present_reserve(&screen) && !back.inVram);
+    overlay=TRUE;n=writes;present_tick();
+    assert(allocated && splitLine==0 && display==32 && writes>n && writesAtSplitOff==writes);
+    evictBack=overlay=FALSE;present_tick();assert(splitLine==1 && !allocated);frameAt=128;
     /* The screen behind closed during the drag: its split goes at once. */
     overlay=nativeBehind=TRUE;n=writes;present_tick();
     assert(!present_split(&cards[0]) && writesAtSplitOff==n);
