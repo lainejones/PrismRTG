@@ -137,7 +137,9 @@ the key pixel as it lies in VRAM, the screen's bytes per pixel). PrismD
 then puts a cgxvideo video layer's frames into VRAM and hands the layer to
 the board instead of composing it on the CPU; `overlaySet` returning FALSE
 sends it back to the CPU path, so a firmware without the feature costs
-nothing. One overlay per board; the ZZ9000 driver is the example.
+nothing. One overlay per board; the ZZ9000 driver is the example. A
+rectangle may reach past the screen's edges, except on a board with
+`setBands`, which gets it cut at the top and bottom.
 
 ## 8. Ship it
 

@@ -29,7 +29,7 @@ run() {
 
 # ---- unit fixtures (vamos) ------------------------------------------
 for name in boardops cirrus_limits zz_surfaces zz9000_modes zz9000_xacp z3660_modes z3660_switch z3660_blit minimig_modes minimig_blit uaegfx_driver render_replay damage row16 div shadow_upload friend_bitmaps \
-            pointer_mode swpointer_move presentation driver_module card_pair; do
+            pointer_mode swpointer_move presentation pip_overlay driver_module card_pair; do
     extra=
     if [ "$name" = render_replay ]; then extra=src/p2c.S; fi
     if [ "$name" = uaegfx_driver ]; then extra=src/rtg_ops.c; fi
