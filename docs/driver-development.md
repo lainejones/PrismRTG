@@ -109,6 +109,7 @@ Who calls what:
 | `setSwitch` | screen show/hide, PrismD start and quit | lock held |
 | `waitVBlank` | `ChangeVPBitMap` (double buffering) | lock held |
 | `setSplit` | the compositor, each step of a screen drag | lock held; optional (from 1.3) |
+| `setBands` | the compositor, every tick of a screen drag; before `setSplit` | lock held; optional |
 | `saveState`/`restoreState` | PrismTest only | before/after borrowing the board |
 | `fillRect` ... `drawLine`, `ops->*` | any drawing task | lock held (quick paths hold `Forbid` instead - the same exclusivity) |
 | `waitBlit` | any task about to touch VRAM with the CPU | lock held |
@@ -344,6 +345,21 @@ stand down and nothing a driver does changes.
   ZZ9000 driver uses the firmware's SetSplitPosition, which takes any
   offset; it applies the line at the next blank but the offset at once,
   so ending a split keeps the last `bottom` rather than writing 0.
+* **Bands:** `setBands(b, bands, count)` (optional, a member after
+  `setGamma`) is for a display that can scan several bitmaps out one above
+  the other, each with its own pitch, format and palette. PrismD then drags
+  screens with it instead of `setSplit`: of different depths too, each in
+  its own colours, and with the screens behind pulled down as well, up to
+  `PRISM_BANDS_MAX` (3) of them seen. `struct PrismBand` gives whole lines
+  of the mode, from the top down, without overlap; lines no band covers are
+  black; the last band is the front screen's. It is called at every tick,
+  so compare with what is on display and return early. An 8-bit band's
+  `palette` holds 256 colours as 0x00RRGGBB, gamma applied: load them when
+  the pointer or `paletteLoad` differs. NULL is the palette `setPalette`
+  loads. Return FALSE, with nothing changed, for what the board can't show:
+  PrismD tries `setSplit`, then composes. `count` 0 ends it (PrismD sets the
+  display start again), and so does a `setMode`; until then keep a
+  `setDisplayStart` for later.
 * **Gamma:** `setGamma(b, hundredths)` (optional, a member after
   `setSplit`) takes GAMMA= in hundredths when it is not 1.0, once, after
   the first `setMode`. A board that can curve its output at scan-out
