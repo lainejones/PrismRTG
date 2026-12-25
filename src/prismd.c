@@ -304,6 +304,8 @@ struct ModeRec {
     UBYTE bpp;                   /* bytes per pixel: 1, 2, 3 or 4 */
     UWORD spanHalf;              /* SECONDMONITOR=SPAN: the width each board shows
                                     of this mode's twice as wide screen (0: none) */
+    UWORD maxW, maxH;            /* the largest screen the mode takes: the display
+                                    shows a part of it (MaxRasterWidth/Height) */
     char  name[DISPLAYNAMELEN];
     /* A DisplayInfoHandle normally points at a graphics.library record;
      * keep some zeroes around ours in case anything peeks inside. */
@@ -422,6 +424,53 @@ static BOOL mode_fits(struct PrismBoard *b, struct ModeRec *r, ULONG i, UBYTE bi
     return FALSE;
 }
 
+/* A screen of w x h, larger than the mode: can the board show a part of it
+ * (step rows by the bitmap's pitch), and does its memory hold it? Rounds the
+ * size up to what the bitmap gets. FALSE too for one the mode holds whole. */
+static BOOL big_screen(struct ModeRec *mr, ULONG *w, ULONG *h)
+{
+    struct PrismBoard *b = mr->card->b;
+    struct PrismMode m = mr->m;
+    ULONG rw = *w, rh = *h;
+
+    if (!rw || !rh || rw > 4096 || rh > 4096 || (rw <= m.width && rh <= m.height))
+        return FALSE;
+    if (rw < m.width) rw = m.width;
+    if (rh < m.height) rh = m.height;
+    rw = (rw + 7) & ~7UL;
+    m.pitchPixels = rw;
+    /* the driver sees the mode's own height (a ZZ9000 looks modes up by
+     * size); the whole bitmap's video memory is checked here */
+    if (rw * rh * mr->bpp > b->vramSize || !b->checkMode(b, &m) ||
+        (ULONG)m.bytesPerRow * rh > b->vramSize)
+        return FALSE;
+    *w = rw;
+    *h = rh;
+    return TRUE;
+}
+
+/* The size limits the display database gives for a mode. ScreenMode's
+ * preferences and Intuition cut a screen to them, so with the mode's own
+ * size there no Workbench could be larger. The largest size of the mode's
+ * shape that the board takes: every size within the limits then fits too,
+ * and no choice in ScreenMode sends the Workbench back to the chipset. */
+static void mode_limits(struct ModeRec *r)
+{
+    ULONG n, w, h;
+
+    r->maxW = r->m.width;
+    r->maxH = r->m.height;
+    for (n = 64; n > 8; n--) {                /* in eighths of the mode */
+        w = ((ULONG)r->m.width * n >> 3) & ~7UL;
+        h = (ULONG)r->m.height * n >> 3;
+        if (big_screen(r, &w, &h)) {
+            r->maxW = w;
+            r->maxH = h;
+            return;
+        }
+    }
+}
+
 static void build_modes(struct PrismCard *c)
 {
     struct CardState *cs = &cst[c->index];
@@ -449,6 +498,7 @@ static void build_modes(struct PrismCard *c)
         r->dimDepth = r->bpp == 4 ? 32 : bits;
         sprintf(r->name, "PRISM%s:%ux%u %ubit", c->index ? "2" : "", r->m.width, r->m.height,
                 r->bpp == 4 ? 32 : bits);
+        mode_limits(r);
         cs->nmodes++;
     }
 }
@@ -483,6 +533,8 @@ static void build_span_modes(void)
         r->m.width = 2 * m0->m.width;
         r->m.bytesPerRow = t.bytesPerRow;
         r->m.pitchPixels = 0;
+        r->maxW = r->m.width;                 /* scrolled to its half, no further */
+        r->maxH = r->m.height;
         r->spanHalf = m0->m.width;
         r->id = m0->id | SPAN_ID;
         sprintf(r->name, "PRISM:%ux%u %ubit span", r->m.width, r->m.height, r->bpp == 2 ? 16 : 8);
@@ -618,7 +670,9 @@ reject:
         return -1;
     for (i = 0; i <= cs->nblk; i++) {
         ULONG end = (i < cs->nblk) ? cs->blk[i].off : B->vramSize;
-        if (end - pos >= size) {
+        if ((B->flags & PBF_ROW_ALIGN) && pitch)
+            pos = (pos + pitch - 1) / pitch * pitch;
+        if (pos <= end && end - pos >= size) {
             for (j = cs->nblk; j > i; j--)
                 cs->blk[j] = cs->blk[j - 1];
             cs->blk[i].off = pos;
@@ -681,6 +735,8 @@ struct PScreen {
     UWORD            penTab[256];   /* 16-bit screens: pen -> pixel     */
     ULONG            rgbTab[256];   /* pen -> 0x00RRGGBB, for cgx       */
     BOOL             painted;       /* 16-bit: background set to pen 0  */
+    BOOL             beepHeld;      /* DisplayBeep: pen 0 waits in beep0 */
+    ULONG            beep0[3];
     ULONG            pal32[256][3]; /* colours at full precision (ECS)  */
     UBYTE            palKnown[256];
     BOOL             autoscroll;     /* bigger than its mode: the display
@@ -766,16 +822,28 @@ static ULONG scrolled_start(struct PBitMap *p)
     return p->vramOff;
 }
 
+/* A screen with Intuition's AUTOSCROLL flag (Workbench with ScreenMode's
+ * "AutoScroll"): Intuition keeps the mouse within the mode's size and, when
+ * it pushes an edge, moves the whole screen to a negative LeftEdge and
+ * TopEdge. It only does for a mode that says its screens can be dragged
+ * (scrolls_by_moving). */
+static BOOL intuition_scrolls(struct PScreen *ps)
+{
+    return ps->autoscroll && !ps->mode->spanHalf && ps->screen && (ps->screen->Flags & AUTOSCROLL);
+}
+
 /* An oversized screen follows the pointer: the displayed part moves so the
- * pointer stays inside it, as Intuition's autoscroll would (which never
- * engages here: the ViewPort it opened is the whole bitmap, so it sees
- * nothing to scroll). Lock held. TRUE when the display moved. */
+ * pointer stays inside it - or to where Intuition's own autoscroll has moved
+ * the screen (which never engages without its flag: the ViewPort it opened
+ * is the whole bitmap, and the mouse goes all over it). Lock held. TRUE when
+ * the display moved. */
 BOOL prism_autoscroll(struct PrismCard *c, WORD mx, WORD my)
 {
     struct CardState *cs = &cst[c->index];
     struct PScreen *ps = cs->shown;
     LONG rx, ry, maxx, maxy, w, h;
-    if (!ps || !ps->autoscroll || !cs->shownPbm || !cs->curMode || ps->mode->spanHalf)
+    if (!ps || !ps->autoscroll || !cs->shownPbm || !cs->curMode || ps->mode->spanHalf ||
+        !ps->screen)                      /* (Intuition is still opening it) */
         return FALSE;                     /* (a span screen's half stays put) */
     w = cs->curMode->m.width;
     h = cs->curMode->m.height;
@@ -783,10 +851,15 @@ BOOL prism_autoscroll(struct PrismCard *c, WORD mx, WORD my)
     ry = ps->ry;
     maxx = (LONG)ps->pbm->w - w;
     maxy = (LONG)ps->pbm->h - h;
-    if (mx >= rx + w) rx = mx - w + 1;
-    if (mx < rx) rx = mx;
-    if (my >= ry + h) ry = my - h + 1;
-    if (my < ry) ry = my;
+    if (intuition_scrolls(ps)) {
+        rx = -(LONG)ps->screen->LeftEdge;
+        ry = -(LONG)ps->screen->TopEdge;
+    } else {
+        if (mx >= rx + w) rx = mx - w + 1;
+        if (mx < rx) rx = mx;
+        if (my >= ry + h) ry = my - h + 1;
+        if (my < ry) ry = my;
+    }
     if (rx < 0) rx = 0;
     if (ry < 0) ry = 0;
     if (rx > maxx) rx = maxx < 0 ? 0 : maxx;
@@ -803,6 +876,18 @@ BOOL prism_autoscroll(struct PrismCard *c, WORD mx, WORD my)
         cs->shownPbm->bd->setDisplayStart(cs->shownPbm->bd, scrolled_start(cs->shownPbm));
     present_invalidate(c);
     return TRUE;
+}
+
+/* Is an oversized screen open (or being opened) in this mode? Then the mode
+ * says its screens can be dragged, DRAGGING= or not: Intuition's autoscroll
+ * asks for that. */
+static BOOL scrolls_by_moving(struct ModeRec *mr)
+{
+    struct PScreen *ps;
+    LOCK_QUIET();
+    for (ps = pscreens; ps && !(ps->mode == mr && ps->autoscroll && !mr->spanHalf); ps = ps->next) ;
+    UNLOCK();
+    return ps != NULL;
 }
 
 static struct PScreen *ps_by_screen(struct Screen *s);
@@ -1071,6 +1156,61 @@ struct Screen *prism_back_screen(struct PrismCard *c, struct Screen *s)
     return s;
 }
 
+/* DisplayBeep() flashes a screen by turning colour 0 into its complement for
+ * a few frames. On an 8-bit screen the palette takes it back; on a deeper one
+ * whatever is drawn with pen 0 meanwhile would keep the wrong colour (SGrab
+ * beeps, then opens its window: a dark one). So a deeper screen's pen 0 stays
+ * as it was during the beep, and beep_tick() gives it the last colour it was
+ * set to when the beep is over. Intuition sets BEEPING only after it has
+ * changed the colour, hence the count of calls inside DisplayBeep() too. */
+static volatile ULONG beepCalls;
+static volatile BOOL beepAny;           /* a screen has beepHeld set */
+
+/* Pen 0 of ps is to become r, g, b: TRUE when that waits. Lock held. */
+static BOOL beep_holds(struct PScreen *ps, ULONG r, ULONG g, ULONG b)
+{
+    if (ps->mode->bpp < 2 || !ps->painted || !ps->screen ||
+        (!beepCalls && !(ps->screen->Flags & BEEPING))) {
+        ps->beepHeld = FALSE;                 /* newer than the one that waits */
+        return FALSE;
+    }
+    ps->beep0[0] = r; ps->beep0[1] = g; ps->beep0[2] = b;
+    ps->beepHeld = beepAny = TRUE;
+    return TRUE;
+}
+
+/* Every frame: the beeps that are over */
+static void beep_tick(void)
+{
+    struct PScreen *ps;
+    struct Screen *s;
+    BOOL over;
+
+    if (!beepAny || beepCalls)
+        return;
+    LOCK_QUIET();
+    beepAny = FALSE;
+    for (ps = pscreens; ps; ps = ps->next) {
+        if (!ps->beepHeld)
+            continue;
+        /* its Screen may be gone already: only read it from Intuition's list */
+        Forbid();
+        for (s = IntuitionBase->FirstScreen; s && s != ps->screen; s = s->NextScreen) ;
+        over = s && !(s->Flags & BEEPING);
+        Permit();
+        if (!over) {
+            beepAny = TRUE;
+            continue;
+        }
+        ps->beepHeld = FALSE;
+        ps->rgbTab[0] = ((ps->beep0[0] >> 8) & 0xff0000) | ((ps->beep0[1] >> 16) & 0xff00) | (ps->beep0[2] >> 24);
+        if (ps->mode->bpp == 2)
+            ps->penTab[0] = rgb16(ps->mode->m.format, ps->beep0[0] >> 24, ps->beep0[1] >> 24, ps->beep0[2] >> 24);
+        paletteGen++;
+    }
+    UNLOCK();
+}
+
 /* A screen's colours changed: rebuild its pen table (16-bit) and, if it
  * is the screen on the card, reload the DAC and pointer. Lock held. */
 static void palette_update(struct ViewPort *vp)
@@ -1083,6 +1223,11 @@ static void palette_update(struct ViewPort *vp)
     n = vp->ColorMap->Count;
     if (n > 256) n = 256;
     ps_colours(ps, vp->ColorMap, n);
+    if (beep_holds(ps, palTab[0], palTab[1], palTab[2])) {
+        palTab[0] = ps->rgbTab[0] << 8;       /* (the top byte of each counts) */
+        palTab[1] = ps->rgbTab[0] << 16;
+        palTab[2] = ps->rgbTab[0] << 24;
+    }
     for (i = 0; i < n; i++)
         ps->rgbTab[i] = ((palTab[i * 3] >> 8) & 0xff0000) | ((palTab[i * 3 + 1] >> 16) & 0xff00) |
                         (palTab[i * 3 + 2] >> 24);
@@ -1508,6 +1653,9 @@ static void update_display(void)
             pointer_on(&s->ViewPort, c);
             ptrOn = c;
         }
+        /* Intuition's autoscroll moved it: now, not at the next tick */
+        if (intuition_scrolls(ps) && prism_autoscroll(c, 0, 0))
+            pointerPending = 1;
     } else if (mir.s && s == mir.s) {
         if (changed[0] || ptrOn != &cards[0]) {
             pointer_on(&s->ViewPort, &cards[0]);
@@ -1544,7 +1692,7 @@ static APTR o_NextDisplayInfo, o_FindDisplayInfo, o_GetDisplayInfoData,
             o_ModeNotAvailable, o_OpenMonitor, o_CloseMonitor, o_MakeVPort,
             o_MrgCop, o_LoadView, o_SetRGB32, o_LoadRGB32, o_SetRGB4,
             o_LoadRGB4, o_OpenScreenTagList, o_OpenScreen, o_CloseScreen, o_ScrollVPort, o_CloseWindow,
-            o_DisplayAlert, o_TimedDisplayAlert, o_Alert, o_LockLayerRom, o_UnlockLayerRom;
+            o_DisplayAlert, o_TimedDisplayAlert, o_DisplayBeep, o_Alert, o_LockLayerRom, o_UnlockLayerRom;
 
 #define BASE(b) register APTR _a6 __asm("a6") = (b)
 
@@ -1791,7 +1939,7 @@ ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
         len = sizeof(u.di);
         qhdr(&u.di.Header, tag, r->id, len);
         u.di.PropertyFlags = DIPF_IS_WB | DIPF_IS_FOREIGN;
-        if (prefs.dragging) u.di.PropertyFlags |= DIPF_IS_DRAGGABLE;
+        if (prefs.dragging || scrolls_by_moving(r)) u.di.PropertyFlags |= DIPF_IS_DRAGGABLE;
         u.di.Resolution.x = PRISM_TICKS;
         u.di.Resolution.y = PRISM_TICKS;
         u.di.PixelSpeed = 35;
@@ -1799,6 +1947,9 @@ ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
         u.di.NumStdSprites = 1;           /* the hardware cursor          */
         u.di.SpriteResolution.x = PRISM_TICKS;     /* sprite pixels = screen pixels */
         u.di.SpriteResolution.y = PRISM_TICKS;
+        /* so Intuition says which pointers are lores ones: pointer.c draws
+         * those double */
+        u.di.PropertyFlags |= DIPF_IS_SPRITES_CHNG_RES;
         u.di.RedBits = u.di.GreenBits = u.di.BlueBits = 8;
         break;
     case DTAG_DIMS:
@@ -1807,8 +1958,8 @@ ULONG P_GetDisplayInfoData(APTR h __asm("a0"), APTR buf __asm("a1"),
         u.dm.MaxDepth = r->dimDepth;
         u.dm.MinRasterWidth = 16;
         u.dm.MinRasterHeight = 16;
-        u.dm.MaxRasterWidth = r->m.width;
-        u.dm.MaxRasterHeight = r->m.height;
+        u.dm.MaxRasterWidth = r->maxW;
+        u.dm.MaxRasterHeight = r->maxH;
         u.dm.Nominal.MaxX = r->m.width - 1;
         u.dm.Nominal.MaxY = r->m.height - 1;
         u.dm.MaxOScan = u.dm.VideoOScan = u.dm.TxtOScan = u.dm.StdOScan = u.dm.Nominal;
@@ -1978,7 +2129,7 @@ static void palette_one(struct ViewPort *vp, ULONG n, ULONG r, ULONG g, ULONG b)
     if (ps && n < 256 && vp->ColorMap && n < vp->ColorMap->Count) {
         if (ps->mode->bpp >= 2 && !ps->painted) {
             palette_update(vp);                  /* first colours: the full job */
-        } else {
+        } else if (n || !beep_holds(ps, r, g, b)) {
             UBYTE c[3];
             c[0] = r >> 24; c[1] = g >> 24; c[2] = b >> 24;
             ps->rgbTab[n] = ((ULONG)c[0] << 16) | ((ULONG)c[1] << 8) | c[2];
@@ -2104,6 +2255,7 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
 {
     struct ModeRec *mr = pending.mr;
     struct PScreen *ps;
+    BOOL big;
 
     if (!pending.task || pending.task != FindTask(NULL) || pending.ps || !mr)
         return NULL;
@@ -2114,23 +2266,28 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
      * old size with a new mode (800x600 on 1280x1024). Smaller than the
      * mode: the bitmap is the mode's size and the screen sits at its top
      * left, as on every other Prism screen the row size is the mode's.
-     * Larger (a scrolling screen) or deeper than the mode can show: the
-     * open fails here and Intuition falls back as for any mode it can't
-     * open. Passing it on would give the screen a planar chip RAM bitmap
-     * on a Prism mode, which nothing can show: the card is never told,
-     * and the monitor switch goes to the Amiga's own (black) video. */
-    if (w > mr->m.width || h > mr->m.height || depth > mr->maxDepth) {
+     * Larger: the display shows a part of it and follows the pointer, as
+     * for a program's own oversized screen (open_prism_screen). Larger than
+     * the board can take or deeper than the mode can show: the open fails
+     * here and Intuition falls back as for any mode it can't open. Passing
+     * it on would give the screen a planar chip RAM bitmap on a Prism mode,
+     * which nothing can show: the card is never told, and the monitor
+     * switch goes to the Amiga's own (black) video. */
+    big = !mr->spanHalf && big_screen(mr, &w, &h);
+    if ((!big && (w > mr->m.width || h > mr->m.height)) || depth > mr->maxDepth) {
         dbg("  refused: the mode is %ux%u, depth up to %u\n", mr->m.width, mr->m.height,
             mr->maxDepth);
         return PBM_REFUSED;
     }
-    w = mr->m.width;
-    h = mr->m.height;
+    if (!big) {
+        w = mr->m.width;
+        h = mr->m.height;
+    }
     if (!(ps = AllocVec(sizeof(*ps), MEMF_PUBLIC | MEMF_CLEAR)))
         return PBM_REFUSED;
     if (!(ps->pbm = pbm_new(mr->card, w, h, depth ? depth : 1, mr->m.format,
                             mr->bpp == 2 ? ps->penTab : NULL, TRUE, TRUE)) ||
-        ps->pbm->bpr != mr->m.bytesPerRow) {
+        (!big && ps->pbm->bpr != mr->m.bytesPerRow)) {
         pbm_free(ps->pbm);
         FreeVec(ps);
         return PBM_REFUSED;
@@ -2141,6 +2298,7 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
     ps->mode = mr;
     ps->depth = depth;
     ps->intuitionOwns = TRUE;
+    ps->autoscroll = big;
     span_place(ps);
     LOCK();
     ps->next = pscreens;
@@ -2255,21 +2413,11 @@ static struct Screen *open_prism_screen(struct ModeRec *mr, struct NewScreen *ns
     rw = tag_data(tags, ext, SA_Width, ns ? (ULONG)(WORD)ns->Width : (ULONG)STDSCREENWIDTH);
     rh = tag_data(tags, ext, SA_Height, ns ? (ULONG)(WORD)ns->Height : (ULONG)STDSCREENHEIGHT);
     if (tag_data(tags, ext, SA_AutoScroll, FALSE) && (LONG)rw > 0 && (LONG)rh > 0 &&
-        rw <= 4096 && rh <= 4096 && (rw > w || rh > h)) {
-        struct PrismMode m = mr->m;
-        if (rw < w) rw = w;
-        if (rh < h) rh = h;
-        rw = (rw + 7) & ~7UL;
-        m.pitchPixels = rw;
-        /* the driver sees the mode's own height (a ZZ9000 looks modes up by
-         * size); the whole bitmap's video memory is checked here */
-        if (mr->card->b->checkMode(mr->card->b, &m) &&
-            (ULONG)m.bytesPerRow * rh <= mr->card->b->vramSize) {
-            big = TRUE;
-            w = rw;
-            h = rh;
-            dbg("open: oversized %lux%lu on %s (autoscroll)\n", w, h, mr->name);
-        }
+        big_screen(mr, &rw, &rh)) {
+        big = TRUE;
+        w = rw;
+        h = rh;
+        dbg("open: oversized %lux%lu on %s (autoscroll)\n", w, h, mr->name);
     }
 
     /* Preferred: Intuition allocates the screen's bitmap itself and the
@@ -2504,7 +2652,9 @@ void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
         /* PrismD scrolls it from the pointer (prism_autoscroll); graphics
          * would rebuild a native view for it */
         struct CardState *cs = &cst[ps->mode->card->index];
-        if (cs->shown == ps && cs->shownPbm && !present_ready(ps->mode->card))
+        if (cs->shown == ps && intuition_scrolls(ps))
+            prism_autoscroll(ps->mode->card, 0, 0);
+        else if (cs->shown == ps && cs->shownPbm && !present_ready(ps->mode->card))
             cs->shownPbm->bd->setDisplayStart(cs->shownPbm->bd, scrolled_start(cs->shownPbm));
         UNLOCK();
         LEAVE();
@@ -2512,6 +2662,28 @@ void P_ScrollVPort(struct ViewPort *vp __asm("a0"))
     }
     UNLOCK();
     c_a0(o_ScrollVPort, GfxBase, vp);
+    LEAVE();
+}
+
+static APTR o_WaitBOVP;
+
+/* WaitBOVP(vp a0): the vertical blank of the board that shows a Prism
+ * screen; graphics looks at the chipset's beam, and returned at once. Not
+ * with the lock held - a program calls this every frame, and nobody else
+ * would get to draw - so only on a board that can wait without it. */
+void P_WaitBOVP(struct ViewPort *vp __asm("a0"))
+{
+    struct PrismBoard *b = NULL;
+    struct PScreen *ps;
+    ENTER();
+    LOCK_QUIET();
+    if ((ps = ps_by_vp(vp)))
+        b = ps->mode->card->b;
+    UNLOCK();
+    if (b && (b->flags & PBF_VBLANK_FREE) && b->waitVBlank)
+        b->waitVBlank(b);
+    else
+        c_a0(o_WaitBOVP, GfxBase, vp);
     LEAVE();
 }
 
@@ -2523,6 +2695,16 @@ void P_CloseWindow(struct Window *w __asm("a0"))
     ENTER();
     p96_pip_window_gone(w);
     c_a0(o_CloseWindow, IntuitionBase, w);
+    LEAVE();
+}
+
+/* DisplayBeep(s a0): see beep_holds */
+static void P_DisplayBeep(struct Screen *s __asm("a0"))
+{
+    ENTER();
+    __asm volatile ("addq.l #1,%0" : "+m"(beepCalls) :: "cc", "memory");
+    c_a0(o_DisplayBeep, IntuitionBase, s);
+    __asm volatile ("subq.l #1,%0" : "+m"(beepCalls) :: "cc", "memory");
     LEAVE();
 }
 
@@ -2584,6 +2766,7 @@ LONG h_ChangeVPBitMap(struct Regs *r)
     struct DBufInfo *db = (struct DBufInfo *)r->a[2];
     struct PScreen *ps;
     struct PBitMap *p;
+    struct PrismBoard *b = NULL;
 
     LOCK();
     ps = ps_by_vp(vp);
@@ -2595,9 +2778,15 @@ LONG h_ChangeVPBitMap(struct Regs *r)
     if (vp->RasInfo)
         vp->RasInfo->BitMap = bm;
     ps->front = (p == ps->pbm) ? NULL : p;
-    if (ps == cst[ps->mode->card->index].shown && show_pbm(p) && p->bd->waitVBlank)
-        p->bd->waitVBlank(p->bd);
+    if (ps == cst[ps->mode->card->index].shown && show_pbm(p) && p->bd->waitVBlank) {
+        if (p->bd->flags & PBF_VBLANK_FREE)
+            b = p->bd;                   /* others can draw meanwhile */
+        else
+            p->bd->waitVBlank(p->bd);
+    }
     UNLOCK();
+    if (b)
+        b->waitVBlank(b);
     if (db) {
         if (db->dbi_DispMessage.mn_ReplyPort)
             ReplyMsg(&db->dbi_DispMessage);
@@ -3082,7 +3271,7 @@ static ULONG P_TimedDisplayAlert(ULONG num __asm("d0"), UBYTE *str __asm("a0"),
 
 /* stubs.S: P_X, on a stack of PrismD's when the caller's is nearly used up */
 extern void low_GetDisplayInfoData(void), low_MakeVPort(void), low_MrgCop(void), low_LoadView(void), low_SetRGB32(void), low_LoadRGB32(void),
-    low_SetRGB4(void), low_LoadRGB4(void), low_OpenScreenTagList(void), low_OpenScreen(void), low_ScrollVPort(void), low_CloseWindow(void), low_CloseScreen(void);
+    low_SetRGB4(void), low_LoadRGB4(void), low_OpenScreenTagList(void), low_OpenScreen(void), low_ScrollVPort(void), low_WaitBOVP(void), low_CloseWindow(void), low_CloseScreen(void);
 
 static struct Patch patches[] = {
     GFX_T(BltBitMap,             0x01e),
@@ -3138,9 +3327,11 @@ static struct Patch patches[] = {
     { (struct Library **)&IntuitionBase, -0x264, (APTR)low_OpenScreenTagList, &o_OpenScreenTagList },
     { (struct Library **)&IntuitionBase, -0x0c6, (APTR)low_OpenScreen,   &o_OpenScreen },
     { (struct Library **)&GfxBase,       -0x24c, (APTR)low_ScrollVPort,  &o_ScrollVPort },
+    { (struct Library **)&GfxBase,       -0x192, (APTR)low_WaitBOVP,     &o_WaitBOVP },
     { (struct Library **)&IntuitionBase, -0x048, (APTR)low_CloseWindow,  &o_CloseWindow },
     { (struct Library **)&IntuitionBase, -0x042, (APTR)low_CloseScreen,  &o_CloseScreen },
     { (struct Library **)&IntuitionBase, -0x05a, (APTR)P_DisplayAlert, &o_DisplayAlert },
+    { (struct Library **)&IntuitionBase, -0x060, (APTR)P_DisplayBeep, &o_DisplayBeep },
     { (struct Library **)&SysBase, -0x06c, (APTR)P_Alert, &o_Alert },
     { (struct Library **)&IntuitionBase, -0x336, (APTR)P_TimedDisplayAlert, &o_TimedDisplayAlert },
     /* the layer lock without the ROM's read of address 4: the last two,
@@ -4426,6 +4617,7 @@ int main(void)
             p96_pip_hw_tick(TRUE);        /* layers a board shows with its bands */
             present_tick();
             pointer_tick();
+            beep_tick();                  /* DisplayBeep's flash is over */
             p96_pip_hw_tick(FALSE);       /* layers on a board's overlay follow their windows */
             power_tick();                 /* POWERSAVE */
             mirror_tick();                /* MIRRORCHIPSET */

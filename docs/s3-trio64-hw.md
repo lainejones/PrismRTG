@@ -344,6 +344,15 @@ until one is (X.org's `WaitQueue(1)`).
   335-339, 387-423). With bit 9 of `$E` set the register is 32 bits wide
   instead, which p96drivers uses through memory-mapped I/O
   (`chip_s3trio64.cpp` 1538-1540).
+* So PrismD starts every bitmap at a multiple of its row length on this
+  card (`PBF_ROW_ALIGN`). Before that, a blit as wide as the screen to or
+  from a bitmap placed elsewhere ran over the end of the engine's rows and
+  went to the CPU.
+* The 16 mixes (S source, D destination): 0 `~D`, 1 `0`, 2 `1`, 3 `D`,
+  4 `~S`, 5 `S^D`, 6 `~(S^D)`, 7 `S`, 8 `~(S&D)`, 9 `~S|D`, A `S|~D`,
+  B `S|D`, C `S&D`, D `S&~D`, E `~S&D`, F `~(S|D)` (`vid_s3.cpp`
+  7296-7345). They cover every minterm of two bitmaps; "invert the
+  destination" is a rectangle fill with mix 0, which reads no source.
 * Register `$D` holds 1 MB base offsets for source and destination
   (`vid_s3.cpp` 1828-1838); the driver keeps them 0.
 

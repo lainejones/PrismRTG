@@ -107,7 +107,7 @@ Who calls what:
 | `setDisplayStart` | screen show, double-buffer swap, compositor | lock held; may precede the first `setMode` |
 | `setPalette` | `SetRGB32`/`LoadRGB` callers, screen show | lock held |
 | `setSwitch` | screen show/hide, PrismD start and quit | lock held |
-| `waitVBlank` | `ChangeVPBitMap` (double buffering) | lock held |
+| `waitVBlank` | `ChangeVPBitMap` (double buffering) | lock held; with `PBF_VBLANK_FREE`, from `WaitBOVP` too and never with the lock |
 | `setSplit` | the compositor, each step of a screen drag | lock held; optional (from 1.3) |
 | `setBands` | the compositor, every tick of a screen drag; before `setSplit` | lock held; optional |
 | `saveState`/`restoreState` | PrismTest only | before/after borrowing the board |
@@ -155,6 +155,7 @@ Flags:
 | `PBF_SHADOW` | driver | VRAM is not CPU-addressable in the normal way: PrismD keeps a fast-RAM copy of every bitmap and uploads changed spans through `ops->write` (section 8) |
 | `PBF_BANKED` | driver | the CPU window is banked; byte-range transfers only |
 | `PBF_REINIT` | driver | the driver's memory pool must be rebuilt for a new mode: PrismD releases VRAM before `setMode` |
+| `PBF_VBLANK_FREE` | driver | `waitVBlank` may run in any task, in several at once and beside any other call: `WaitBOVP` on a PRISM screen then waits for the board (section 9) |
 | `PBF_ACCEL_BROKEN` | PrismD | an operation failed: CPU from now on |
 | `PBF_SOFTWARE` | PrismD | blitter off in PrismPrefs |
 | `PBF_PRESENT` | PrismD | the compositor reuses scan-out; direct hooks stand down |
@@ -331,7 +332,14 @@ stand down and nothing a driver does changes.
   driver sets SR1 bit 5 and GRE bits 1-2 (cirrusfb's way), except on the
   Picasso IV.
 * **Vertical blank:** `waitVBlank` returns when the next blank starts.
-  Used for tear-free double-buffer swaps; NULL means swap at once.
+  Used for tear-free double-buffer swaps; NULL means swap at once. Set
+  `PBF_VBLANK_FREE` if it needs no lock: PrismD then releases its own over
+  the wait, so others go on drawing, and programs that call `WaitBOVP`
+  wait for the board instead of the chipset's beam. Best is a driver that
+  sleeps until an interrupt. A wait that polls a register keeps the CPU
+  busy, and must not disturb the other calls by it: on a VGA core, reading
+  the input status ($3DA) resets the attribute flip-flop, in the middle of
+  a `setMode` perhaps.
 * **Split display:** `setSplit(b, top, bottom, line)` (optional, from
   1.3; a member after `opsSize`, so older drivers leave it NULL) scans
   lines 0..line-1 out from VRAM offset `top` and the lines from `line` on

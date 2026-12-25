@@ -24,6 +24,7 @@
 #include <proto/exec.h>
 #include <proto/graphics.h>
 #include <string.h>
+#include "prism.h"
 #include "prismint.h"
 #include "composite.h"
 
@@ -44,6 +45,7 @@ UBYTE ptrMirrorScale = 1;
 static WORD loadedDX = -1, loadedDY = -1;        /* clip shift now loaded  */
 static struct ViewPort *vpOn;
 static WORD  imgW, imgH;                         /* extent of the image    */
+static WORD  imgScale = 1;                       /* 2: drawn double (Low Res) */
 
 /* Software sprite: drawn into the shown bitmap, with what was under it. */
 struct PBitMap *swOn;
@@ -59,9 +61,26 @@ volatile UBYTE swBack;                           /* ... and it waits for UNLOCK 
 static BOOL  swDirty;
 static UBYTE *swSave;                   /* allocated at the first draw */
 
+/* The resolution a pointer asks for (SPRITERESN_140NS: lores, "Low Res" in
+ * Pointer preferences; _70NS: hires), 0 when it asks for none. Intuition
+ * puts it into the ColorMap before it changes the sprite, for modes with
+ * DIPF_IS_SPRITES_CHNG_RES. */
+static UBYTE pointer_resolution(struct ViewPort *vp)
+{
+    struct ColorMap *cm = vp ? vp->ColorMap : NULL;
+    UBYTE res;
+    if (!cm || cm->Type < COLORMAP_TYPE_V39 || !IS_PRISM_ID(GetVPModeID(vp)))
+        return 0;
+    res = cm->SpriteResolution;
+    if (res == (UBYTE)SPRITERESN_DEFAULT)
+        res = cm->SpriteResDefault;
+    return res;
+}
+
 /* Decode Amiga sprite data: control words, then per line ww words of
- * plane 0 and ww words of plane 1 (ww = 1, 2 or 4 for 16/32/64 wide). */
-static void decode(const UWORD *posctl, UWORD height, UWORD ww)
+ * plane 0 and ww words of plane 1 (ww = 1, 2 or 4 for 16/32/64 wide);
+ * twice: every pixel two wide and two high, if that fits. */
+static void decode(const UWORD *posctl, UWORD height, UWORD ww, BOOL twice)
 {
     const UWORD *d = posctl + 2 * ww;
     UWORD y, x, w;
@@ -86,6 +105,17 @@ static void decode(const UWORD *posctl, UWORD height, UWORD ww)
                 if (x >= imgW) imgW = x + 1;
                 if (y >= imgH) imgH = y + 1;
             }
+    imgScale = 1;
+    if (twice && imgW <= CURSOR_SIZE / 2 && imgH <= CURSOR_SIZE / 2) {
+        /* in place, from the last pixel back */
+        WORD i, j;
+        for (j = 2 * imgH - 1; j >= 0; j--)
+            for (i = 2 * imgW - 1; i >= 0; i--)
+                image[j * CURSOR_SIZE + i] = image[(j >> 1) * CURSOR_SIZE + (i >> 1)];
+        imgW *= 2;
+        imgH *= 2;
+        imgScale = 2;
+    }
     haveImage = TRUE;
     dirtyImage = TRUE;
     swDirty = TRUE;
@@ -555,19 +585,21 @@ void pointer_catchup(void)
 
 static WORD logged;
 static WORD hot;                 /* sprite position minus the mouse position */
+static WORD hotX;                /* ... across, in pixels of the image */
+static UBYTE hotUnit = 1;        /* Intuition's X for a pixel of the image */
 
 /* MoveSprite(vp a0, sprite a1, x d0, y d1) */
 LONG h_MoveSprite(struct Regs *r)
 {
     struct SimpleSprite *s = (struct SimpleSprite *)r->a[1];
+    WORD spriteX = RW(0);        /* call_regs puts the result into d0 */
     call_regs(o_MoveSprite, r);
     if (s && s->num == 0) {
         struct Screen *fs = IntuitionBase->FirstScreen;
         WORD x, y = RW(1);
-        /* On a Prism screen Intuition's sprite X comes out as 0 whatever
-         * the mode reports, while Y is right relative to the ViewPort it
-         * names (mouse Y minus the hot spot). So only the hot spot is taken
-         * from here, and the position is Intuition's own mouse position,
+        /* Intuition's sprite position is right relative to the ViewPort it
+         * names (the mouse position minus the hot spot). Only the hot spot
+         * is taken from here: the position is Intuition's own mouse position,
          * which is on the display whatever screen the pointer is over: the
          * sprite position is relative to the screen named, which below a
          * dragged screen is the one behind (the pointer went to x 0 or off
@@ -580,13 +612,18 @@ LONG h_MoveSprite(struct Regs *r)
             WORD h = y - fs->MouseY;
             if (h > -64 && h <= 0)              /* sprites go up to 64 rows */
                 hot = h;
+            /* across, Intuition counts in the pointer's resolution: 4 a
+             * pixel for a lores pointer, 2 for a hires one */
+            h = spriteX - fs->MouseX;
+            if (h > -64 * hotUnit && h <= 0)
+                hotX = h / hotUnit;
         }
         if (ptrMirror && fs == ptrMirror) {
             x = (fs->MouseX + hot) * ptrMirrorScale;
             y = (fs->MouseY + hot) * ptrMirrorScale;
         } else {
-            x = IntuitionBase->MouseX + hot;
-            y = IntuitionBase->MouseY + hot;
+            x = IntuitionBase->MouseX + hotX * imgScale;
+            y = IntuitionBase->MouseY + hot * imgScale;
         }
         if (logged < 20 && (x != posX || y != posY)) {
             logged++;
@@ -608,7 +645,8 @@ LONG h_ChangeSprite(struct Regs *r)
     call_regs(o_ChangeSprite, r);
     if (s && s->num == 0) {
         dbg("ChangeSprite h=%u\n", s->height);
-        decode((const UWORD *)r->a[2], s->height, 1);
+        hotUnit = 1;
+        decode((const UWORD *)r->a[2], s->height, 1, FALSE);
         try_apply();
     }
     return 1;
@@ -620,12 +658,17 @@ LONG h_ChangeExtSpriteA(struct Regs *r)
     struct ExtSprite *n = (struct ExtSprite *)r->a[2];
     call_regs(o_ChangeExtSpriteA, r);
     if (n && n->es_SimpleSprite.num == 0) {
+        UBYTE res = pointer_resolution((struct ViewPort *)r->a[0]);
         /* (es_flags: SPRITE_ATTACHED would mean a 16-colour pair; OS 3.2's
          * pointerclass never sets it - a four-plane pointer bitmap arrives
          * as two planes, checked 2026-10-12, so there is nothing more to show) */
         dbg("ChangeExtSprite h=%u ww=%u flags=%x x=%d y=%d\n", n->es_SimpleSprite.height,
             n->es_wordwidth, n->es_flags, n->es_SimpleSprite.x, n->es_SimpleSprite.y);
-        decode(n->es_SimpleSprite.posctldata, n->es_SimpleSprite.height, n->es_wordwidth);
+        hotUnit = res == SPRITERESN_140NS ? 4 : res == SPRITERESN_70NS ? 2 : 1;
+        /* a lores image has half the pixels in each direction: 16x24 next to
+         * 32x48. No resolution asked for: one screen pixel a pixel */
+        decode(n->es_SimpleSprite.posctldata, n->es_SimpleSprite.height, n->es_wordwidth,
+               res == SPRITERESN_140NS);
         try_apply();
     }
     return 1;

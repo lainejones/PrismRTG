@@ -911,3 +911,23 @@ enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *src,struct PBitMap
     return pbm_result(p,board_planar_mask(B,src,&d,sx,sy,dx,dy,w,h,mask,mplane,mbpr),
         (ULONG)dx*p->bpp,dy,(ULONG)w*p->bpp,h);
 }
+
+/* COMPLEMENT over a rectangle inside the bitmap: on the card where it has
+ * a rop (minterm 0x50, the rectangle as its own source). At 32 bits by the
+ * CPU, a long a pixel, as the card would invert the unused byte too
+ * (cgx.c's fill_cb). FALSE: the caller does it. Here and not in render.c
+ * because there it moved the drawing code in the 68030's cache: 8-bit
+ * lines lost 1.4 % (measured 2026-12-23). */
+BOOL pbm_invert(struct PBitMap *p, WORD x, WORD y, WORD w, WORD h)
+{
+    if (p->bpp == 4) {
+        ULONG m = p->fmt == PF_ARGB32 ? 0x00ffffffUL : 0xffffff00UL;
+        for (; h > 0; h--, y++) {
+            ULONG *l = (ULONG *)(p->pix + (ULONG)y * p->bpr) + x;
+            WORD n;
+            for (n = w; n > 0; n--, l++) *l = ~*l & m;
+        }
+        return TRUE;
+    }
+    return (LONG)w * h >= 64 && pbm_hw_rop(p, p, x, y, x, y, w, h, 0x50) == PR_DONE;
+}

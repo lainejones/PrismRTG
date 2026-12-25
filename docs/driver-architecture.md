@@ -59,6 +59,10 @@ linear boards without them, the compositor's uploads use a plain copy.
 The driver owns address translation and aperture changes; the core
 serializes transfers with rendering through its existing semaphore.
 
+`PBF_ROW_ALIGN` makes PrismD start each bitmap at a multiple of its row
+length, for engines that address VRAM as one bitmap of a fixed width (S3).
+It applies to PrismD's own allocator, not to a driver's `allocate`.
+
 Shadow transfer tracking and driver memory pools came with #9. Displayed
 shadows are compared byte-for-byte against the last successful upload. Only the changed span of each row crosses the bus. This detects
 writes through retained application pointers without requiring new lock

@@ -217,6 +217,7 @@ BOOL pbm_prepare_mode(struct PrismCard *c);
 void pbm_flush_shown(void);
 enum PrismResult pbm_hw_fill(struct PBitMap *, UBYTE, UWORD, UWORD, UWORD, UWORD, ULONG);
 enum PrismResult pbm_hw_copy(struct PBitMap *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD);
+BOOL pbm_invert(struct PBitMap *p, WORD x, WORD y, WORD w, WORD h);
 enum PrismResult pbm_hw_rop(struct PBitMap *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE);
 enum PrismResult pbm_hw_expand(struct PBitMap *, UWORD, UWORD, UWORD, UWORD, const UBYTE *, ULONG, ULONG, ULONG, BOOL);
 enum PrismResult pbm_hw_line(struct PBitMap *, WORD, WORD, WORD, WORD, ULONG);
@@ -463,6 +464,10 @@ void clip_rp(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1, rect_cb cb
  * (two private 16 KB copies were a tenth of PrismD's memory). */
 extern ULONG rgbRow[4096 + 8];
 #define PRISM_ROWBUF ((UBYTE *)rgbRow)
+/* cgx.c: a row of RGB bytes into a 15 to 32-bit format */
+BOOL row_from_rgb(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n);
+/* ... and a row of any bitmap into RGB bytes, db a pixel (a fourth is 0) */
+void row_to_rgb(struct PBitMap *p, const UBYTE *row, UBYTE db, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n);
 
 /* 16-bit pixel for an 8-bit R,G,B, as the 68k stores it. */
 static inline UWORD rgb16(UBYTE fmt, UBYTE r, UBYTE g, UBYTE b)

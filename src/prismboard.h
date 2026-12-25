@@ -79,6 +79,9 @@ struct PrismMode {
 #define PBF_BANKED        (1UL << 9)  /* CalculateMemory may remap every byte */
 #define PBF_PRESENT       (1UL << 10) /* device holds composed, not source pixels */
 #define PBF_REINIT        (1UL << 11) /* release shadow VRAM before setMode */
+#define PBF_VBLANK_FREE   (1UL << 12) /* waitVBlank needs no lock: any task,
+                                         several at once, beside any other call */
+#define PBF_ROW_ALIGN     (1UL << 13) /* bitmaps start at a multiple of their row length */
 
 struct PrismOps;
 struct PrismBand;                   /* defined after the board, with its limit */

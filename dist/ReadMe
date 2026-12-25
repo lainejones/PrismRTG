@@ -48,6 +48,25 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 12
+  CyberVision 64 and S3 Trio64: copies that combine source and destination
+  (dragged windows, for example) are done by the card. Thanks to codewiz.
+  Inverted rectangles are done by the card at 8, 16 and 24 bits, on every
+  card that can, and are faster at 32 bits.
+  p96WritePixelArray and p96ReadPixelArray are several times faster on
+  screens deeper than 8 bits. Thanks to codewiz.
+  Workbench can be larger than its screen mode: choose the size in
+  Prefs/ScreenMode, and it scrolls with the mouse. Thanks to flype44.
+  The standard mouse pointer is twice as large as before. For the small one,
+  open Prefs/Pointer, click on Low Res so that it says High Res, and Save.
+  A pointer whose hot spot is not at its corner points at the right place.
+  Thanks to flype44.
+  SGrab can grab screens deeper than 8 bits. Thanks to flype44.
+  A window opened while the screen flashes (DisplayBeep) keeps its
+  background colour on deeper screens. Thanks to flype44.
+  Drivers can let WaitBOVP wait for the card's display. No driver here does
+  yet. Thanks to flype44.
+
 New in 1.5 beta 11
   CyberVision 64: fills, copies, text and lines are drawn correctly on the
   real card now, with an A4000 and a 68040. Thanks to codewiz.

@@ -988,6 +988,8 @@ static void __attribute__((noinline)) fill_rgb(struct PBitMap *p, WORD x0, WORD 
         UBYTE *r;
         pf_put(p->fmt, pen_rgb(p->rgbTab, pen), px);
         if (xor) {
+            if (pbm_invert(p, x0, y0, w, y1 - y0 + 1))
+                return;
             for (y = y0; y <= y1; y++)
                 for (x = 0, r = p->pix + (ULONG)y * p->bpr + (ULONG)x0 * b; x < w; x++, r += b)
                     pf_put(p->fmt, pf_get(p->fmt, r) ^ 0xffffff, r);
@@ -1070,6 +1072,8 @@ static void fill(struct PBitMap *p, WORD x0, WORD y0, WORD x1, WORD y1,
          * frame 68 bytes bigger, on the caller's stack) */
         if (pbm_hw_fill(p, p->bpp, x0, y0, w, y1 - y0 + 1,
                         pixval(p, pen)) == PR_DONE) return;
+    } else if (xor && (mask == 0xff || p->bpp == 2) && pbm_invert(p, x0, y0, w, y1 - y0 + 1)) {
+        return;
     }
     if (p->bpp == 2) {
         UWORD v = pixval(p, pen);

@@ -37,7 +37,9 @@ the names in capitals are the same settings in `ENVARC:Prism.prefs`.
   mask: anti-aliased text) and `ProcessPixelArray` (brighten, darken, tint,
   blur, grey, negative, the two fades, gradients, set alpha, RGB shift).
   `cgxtest` checks them at 8, 16 and 32 bits; on a 256-colour screen the
-  results go to the nearest pens.
+  results go to the nearest pens. The public semaphore `cybergraphics.library`
+  is there too, for programs that look for it before they open the library
+  (SGrab).
 * Picasso96API.library 2 (PrismRTG's own): bitmaps in any pixel format, mode
   lists and requester, screens, pixel arrays in every direct-colour format,
   board data, and picture-in-picture windows (through the compositor, see [screen dragging and picture-in-picture](#screen-dragging-and-picture-in-picture)).
@@ -106,9 +108,11 @@ A screen opened with
 `SA_AutoScroll` and a size beyond its mode (a 1280x960 Workbench on a
 640x480 monitor, say) gets a bitmap of that size, and the card shows a
 mode-sized part of it; Intuition scrolls it when the pointer pushes an
-edge, as on the chipset. The board must be able to step rows by the
-larger pitch: the Cirrus family and the ZZ9000 can; a P96 card driver,
-the Z3660 or UAE's native board gets the mode's size instead.
+edge, as on the chipset, with dragging on or off. The board must be able to
+step rows by the larger pitch and have the memory: ScreenMode offers sizes
+up to the largest of the mode's shape that it takes. The Cirrus family, S3
+cards and the ZZ9000 can; a P96 card driver, the Z3660 or UAE's native board gets the
+mode's size instead.
 
 ## Picasso96's screen sizes
 
@@ -189,6 +193,9 @@ Pointers can be up to 64x64. A pointer image bigger than the board's sprite
 (the ZZ9000's and the Z3660's are 32x48; the Cirrus cursor is 64x64) is drawn by the
 software pointer instead of being cut, so the large pointers of the OS
 3.2 preferences, and programs' own through pointerclass, show whole.
+A "Low Res" pointer of those preferences, as the standard one is, is drawn
+double, two screen pixels a pixel, easier to see on a large screen. For the
+small pointer choose High Res there (Prefs/Pointer) and Save.
 
 ## Video layers
 

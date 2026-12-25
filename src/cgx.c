@@ -17,6 +17,7 @@
 #include <exec/memory.h>
 #include <exec/libraries.h>
 #include <exec/execbase.h>
+#include <exec/semaphores.h>
 #include <graphics/gfx.h>
 #include <graphics/rastport.h>
 #include <graphics/clip.h>
@@ -42,6 +43,12 @@ extern struct Library *UtilityBase;
 static struct Library *cgxBase;
 static char libName[] = "cybergraphics.library";
 static char libId[] = "cybergraphics.library 43.0 (13.10.2026) Prism";
+
+/* A public semaphore with the library's name, there as long as the library
+ * is: some programs look for it instead of opening the library (SGrab 1.22,
+ * which else refuses every screen deeper than 8 bits). */
+static struct SignalSemaphore cgxSem;
+static BOOL cgxSemAdded;
 
 /* ---- call log --------------------------------------------------------- */
 
@@ -208,6 +215,34 @@ static void row_to_deep(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go,
 #undef LD
 }
 
+/* The same for p96.c. first, green, last: where the source has them, red
+ * or blue first. FALSE: not a layout there is a loop for. */
+BOOL row_from_rgb(UBYTE fmt, const UBYTE *s, UBYTE sb, UBYTE ro, UBYTE go, UBYTE bo, UBYTE *d, WORD n)
+{
+    if (board_bpp(fmt) != 2) {
+        if (board_bpp(fmt) < 3)
+            return FALSE;
+        row_to_deep(fmt, s, sb, ro, go, bo, NULL, d, n);
+        return TRUE;
+    }
+    if (bo < ro) {
+        /* blue first into a format with red on top is red first into the
+         * one with blue on top: the same bits */
+        UBYTE t = ro;
+        ro = bo;
+        bo = t;
+        switch (fmt) {
+        case PF_RGB565LE: fmt = PF_BGR565LE; break;
+        case PF_BGR565LE: fmt = PF_RGB565LE; break;
+        case PF_RGB555LE: fmt = PF_BGR555LE; break;
+        case PF_BGR555LE: fmt = PF_RGB555LE; break;
+        default: return FALSE;                 /* no big-endian one with blue on top */
+        }
+    }
+    row_to_16(fmt, s, sb, ro, go, bo, NULL, (UWORD *)d, n);
+    return TRUE;
+}
+
 static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                      WORD ox, WORD oy, void *ctx)
 {
@@ -280,6 +315,39 @@ static void row_rgb(struct PBitMap *p, const UBYTE *vram, ULONG *out, WORD n)
     }
 #undef RG
     for (x = 0; x < n; x++) out[x] = pf_get(p->fmt, raw + x * b);
+}
+
+void row_to_rgb(struct PBitMap *p, const UBYTE *row, UBYTE db, UBYTE ro, UBYTE go, UBYTE bo,
+                UBYTE *d, WORD n)
+{
+    const ULONG *c = rgbRow;
+    WORD x, m;
+
+    for (; n > 0; n -= m, row += (ULONG)m * p->bpp) {
+        m = n > 4096 ? 4096 : n;
+        row_rgb(p, row, rgbRow, m);
+        if (db == 4 && ro == 1 && bo == 3) {   /* 0x00RRGGBB is already its layout */
+            CopyMem((APTR)c, d, (ULONG)m * 4);
+            d += (ULONG)m * 4;
+        } else if (db == 4 && !((ULONG)d & 3)) {
+            /* a long a pixel: R,G,B,0 or B,G,R,0 or 0,B,G,R */
+            ULONG *l = (ULONG *)d, v;
+            if (!ro)
+                for (x = 0; x < m; x++) l[x] = c[x] << 8;
+            else if (ro == 2)
+                for (x = 0; x < m; x++) { v = c[x]; l[x] = (v << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00); }
+            else
+                for (x = 0; x < m; x++) { v = c[x]; l[x] = ((v & 0xff) << 16) | (v & 0xff00) | (v >> 16); }
+            d += (ULONG)m * 4;
+        } else {
+            UBYTE ao = db == 4 ? 6 - ro - go - bo : 0;
+            for (x = 0; x < m; x++, d += db) {
+                ULONG v = c[x];
+                d[ao] = 0;                       /* (3 bytes: written over) */
+                d[ro] = v >> 16; d[go] = v >> 8; d[bo] = v;
+            }
+        }
+    }
 }
 
 static void read_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
@@ -1299,6 +1367,13 @@ BOOL cgx_init(void)
     cgxBase->lib_Revision = 0;
     cgxBase->lib_IdString = libId;
     AddLibrary(cgxBase);
+    Forbid();
+    if (!FindSemaphore((STRPTR)libName)) {
+        cgxSem.ss_Link.ln_Name = libName;
+        AddSemaphore(&cgxSem);
+        cgxSemAdded = TRUE;
+    }
+    Permit();
     return TRUE;
 }
 
@@ -1308,9 +1383,13 @@ BOOL cgx_remove(void)
     if (!cgxBase)
         return TRUE;
     Forbid();
-    if (cgxBase->lib_OpenCnt) {
+    if (cgxBase->lib_OpenCnt || (cgxSemAdded && (cgxSem.ss_NestCount || cgxSem.ss_QueueCount >= 0))) {
         Permit();
         return FALSE;
+    }
+    if (cgxSemAdded) {
+        RemSemaphore(&cgxSem);
+        cgxSemAdded = FALSE;
     }
     Remove(&cgxBase->lib_Node);
     Permit();
