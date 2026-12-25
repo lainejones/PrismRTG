@@ -176,8 +176,8 @@ exec's list unless another one is running; PrismD won't quit while it is open. I
 `AllocCModeListTagList`, `GetCyberIDAttr`), bitmap access (`GetCyberMapAttr`, `LockBitMapTagList`),
 pixel arrays through RastPort clipping (`Read/WritePixelArray` in RGB/RGBA/ARGB/LUT8/GREY8,
 `WriteLUTPixelArray`, `ScalePixelArray`, `Read/WriteRGBPixel`, `Fill/Invert/MovePixelArray`),
-`DoCDrawMethodTagList` (hook per visible piece) and `ExtractColor`; `CModeRequest` and `CVideoCtrl`
-are stubs. Calls are counted and the first few of each logged.
+`DoCDrawMethodTagList` (hook per visible piece), `ExtractColor` and `CVideoCtrlTagList`
+(`SETVC_DPMSLevel`: the monitor's sleep); `CModeRequest` is a stub. Calls are counted and the first few of each logged.
 
 Off-screen bitmaps may be any CyberGraphX format (`AllocBitMap` with `BMF_SPECIALFMT`: LUT8,
 RGB15/16 both byte orders, RGB24, BGR24, ARGB32, BGRA32, RGBA32); blits convert through 0x00RRGGBB.

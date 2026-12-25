@@ -24,7 +24,7 @@ asks about the second board where it makes sense.
 | `TEST <w> <h> <bits> [hz] [2]` | shows PrismPrefs' test picture in that mode, on or off in PrismPrefs, until `TESTEND` or until another screen comes to the front. `OK`, or RC 5 when the board can't (`NOMODE`, `NOMEM`, `BUSY`) |
 | `TESTEND` | ends the test picture |
 | `POWERSAVE [minutes]` | the minutes without input before the monitors go dark (0 or `OFF` = never), after setting it if given (0-240). For this run of PrismD; PrismPrefs saves it |
-| `SLEEP` | dark now, until a key or mouse move, or `WAKE` |
+| `SLEEP` | dark now, until a key or mouse move, or `WAKE` (which also ends a sleep a program asked for) |
 | `WAKE` | the picture back now |
 | `DARK` | `1` while the monitors are dark, else `0` |
 | `LOG [ON\|OFF]` | PrismD's debug log, after switching it if given |
