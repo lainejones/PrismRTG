@@ -234,7 +234,10 @@ Screens are dragged up and down only, never sideways.
 Vertical dragging composes the front and next RTG screen; native-chipset
 screens cannot be mixed into the split, and a screen of another size than
 the front one stays black while it is behind (a cut-off picture looked
-worse). A window as large as its screen cannot be dragged, as everywhere
+worse). On a board that can show several bitmaps one above the other
+(`setBands`, see [driver-development.md](driver-development.md)) nothing is
+composed: each screen keeps its own depth and colours, and two screens
+behind the front one can be seen. A window as large as its screen cannot be dragged, as everywhere
 on the Amiga: Intuition keeps windows inside the screen.
 
 ## ARexx port

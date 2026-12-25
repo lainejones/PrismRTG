@@ -18,6 +18,7 @@ static struct Screen screen,behindScreen;
 static struct PBitMap front,back;
 static UBYTE video[256],source[16],background[16];
 static WORD screenTop,backTop;
+static UWORD displayHeight=2;
 static BOOL nativeBehind;
 static ULONG display,writes,frees,allocations;
 static BOOL failAllocate,hwVisible;
@@ -34,8 +35,8 @@ struct PBitMap *prism_display_bitmap(struct PrismCard *c) { (void)c; return &fro
 UBYTE prism_ncards(void) { return 1; }
 struct Screen *prism_display_layers(struct PrismCard *c,struct PBitMap **f,struct PBitMap **b,
     WORD *top,WORD *bt,UWORD *w,UWORD *h)
-{ *f=&front;*b=nativeBehind ? NULL : &back;*top=screenTop;*bt=backTop;*w=*h=2;return &screen; }
-BOOL p96_pip_active(struct Screen *s) { (void)s;return overlay; }
+{ *f=&front;*b=nativeBehind ? NULL : &back;*top=screenTop;*bt=backTop;*w=2;*h=displayHeight;return &screen; }
+BOOL p96_pip_active(struct Screen *s) { return overlay && s==&screen; }
 /* one card here: what a drag uncovers is simply the next screen */
 struct Screen *prism_back_screen(struct PrismCard *c,struct Screen *s) { (void)c;return s ? s->NextScreen : NULL; }
 /* a span screen: where this board's half starts (-1: none); one board here,
@@ -57,6 +58,28 @@ static BOOL set_split(struct PrismBoard *b,ULONG top,ULONG bottom,UWORD line)
 BOOL pbm_to_vram(struct PBitMap *p) { p->inVram=TRUE;return TRUE; }
 BOOL pbm_to_vram0(struct PBitMap *p) { toVram0++;p->vramOff=0;return TRUE; }
 volatile ULONG paletteGen; ULONG pipGen;
+/* the bands: a third screen, what the board was asked, and one that refuses */
+static struct Screen thirdScreen;
+static struct PBitMap third;
+static struct PrismBand shownBands[PRISM_BANDS_MAX];
+static UWORD bandCount;
+static ULONG bandCalls;
+static BOOL refuseBands;
+static BOOL set_bands(struct PrismBoard *b,const struct PrismBand *bands,UWORD count)
+{
+    UWORD i,line=0;
+    (void)b;assert(count<=PRISM_BANDS_MAX);
+    if (count && refuseBands) return FALSE;
+    for (i=0;i<count;i++) {
+        assert(bands[i].lines && bands[i].line>=line);
+        line=bands[i].line+bands[i].lines;shownBands[i]=bands[i];
+    }
+    assert(!count || line==displayHeight);bandCount=count;bandCalls++;return TRUE;
+}
+struct PBitMap *prism_screen_bitmap(struct PrismCard *c,struct Screen *s)
+{ (void)c;return s==&thirdScreen ? &third : nativeBehind ? NULL : &back; }
+void prism_board_colours(struct PrismCard *c,const ULONG *tab,ULONG *out)
+{ UWORD i;(void)c;for(i=0;i<256;i++)out[i]=tab ? tab[i]+1 : i; }
 BOOL p96_pip_volatile(struct Screen *s) { (void)s;return FALSE; }
 /* the fixture's PIP sits on row 1 of the frame */
 BOOL p96_pip_rows(struct Screen *s,WORD top,WORD *y0,WORD *y1)
@@ -232,6 +255,60 @@ int main(void)
     assert(present_split(&cards[0]) && toVram0==1 && front.vramOff==0 && splitBottom==0 && splitLine==1);
     screenTop=0;present_tick();
     assert(!present_split(&cards[0]) && display==0);
-    puts("presentation: cursor, split, span cursor, damage and scanout lifetime passed");
+    /* A board with bands: the same drag, in two of them. */
+    splitZeroOnly=FALSE;board.setBands=set_bands;front.vramOff=64;splitLine=99;
+    front.modified=back.modified=1;screenTop=1;n=writes;present_tick();
+    assert(present_split(&cards[0]) && present_active() && !allocated && writes==n && splitLine==99);
+    assert(bandCount==2 && shownBands[0].line==0 && shownBands[0].lines==1 && shownBands[0].offset==32);
+    assert(shownBands[0].pitch==8 && shownBands[0].format==PF_RGB24 && !shownBands[0].palette);
+    assert(shownBands[1].line==1 && shownBands[1].lines==1 && shownBands[1].offset==64);
+    /* The screen behind pulled down as far, or a native one: black above. */
+    behindScreen.TopEdge=1;present_tick();
+    assert(bandCount==1 && shownBands[0].line==1 && shownBands[0].offset==64 && !allocated);
+    behindScreen.TopEdge=0;nativeBehind=TRUE;present_tick();
+    assert(bandCount==1 && !allocated);nativeBehind=FALSE;
+    /* Of another size: black. Scrolled up: its second line first. */
+    behindScreen.Width=5;present_tick();assert(bandCount==1);behindScreen.Width=0;
+    behindScreen.TopEdge=-1;present_tick();assert(bandCount==2 && shownBands[0].offset==40);
+    /* A third screen above the second. */
+    thirdScreen.TopEdge=0;behindScreen.NextScreen=&thirdScreen;behindScreen.TopEdge=1;
+    third=back;third.vramOff=96;present_tick();
+    assert(bandCount==2 && shownBands[0].offset==96 && shownBands[0].line==0);
+    /* All three seen, and black between the third, a short one, and the
+     * second. The nearest is brought back into VRAM, the third is not. */
+    displayHeight=front.h=back.h=4;third.h=1;screenTop=3;behindScreen.TopEdge=2;present_tick();
+    assert(bandCount==3 && shownBands[0].offset==96 && shownBands[0].line==0 && shownBands[0].lines==1);
+    assert(shownBands[1].offset==32 && shownBands[1].line==2 && shownBands[1].lines==1 && shownBands[2].line==3);
+    third.inVram=back.inVram=FALSE;present_tick();
+    assert(bandCount==2 && back.inVram && !third.inVram && shownBands[0].offset==32);
+    displayHeight=front.h=back.h=2;screenTop=1;
+    behindScreen.TopEdge=0;behindScreen.NextScreen=NULL;present_tick();assert(bandCount==2);
+    /* 8-bit behind a deeper one: its own colours, loaded when they change. */
+    {
+        static ULONG colours[256],other[256];
+        const ULONG *at;ULONG load;
+        colours[3]=0x102030;back.fmt=PF_CLUT8;back.rgbTab=colours;present_tick();
+        at=shownBands[0].palette;load=shownBands[0].paletteLoad;
+        assert(at && at[3]==0x102031 && shownBands[0].format==PF_CLUT8 && !shownBands[1].palette);
+        present_tick();assert(shownBands[0].palette==at && shownBands[0].paletteLoad==load);
+        colours[3]=0x405060;paletteGen++;present_tick();
+        assert(shownBands[0].palette==at && at[3]==0x405061 && shownBands[0].paletteLoad!=load);
+        load=shownBands[0].paletteLoad;back.rgbTab=other;present_tick();
+        assert(shownBands[0].palette!=at || shownBands[0].paletteLoad!=load);
+        assert(shownBands[0].palette[3]==1);
+        back.fmt=PF_RGB24;back.rgbTab=NULL;
+    }
+    /* Refused: the split, then composed when that cannot either. */
+    refuseBands=TRUE;present_tick();
+    assert(bandCount==0 && splitLine==1 && present_split(&cards[0]));
+    refuseBands=FALSE;present_tick();assert(bandCount==2);
+    overlay=TRUE;present_tick();                              /* a PIP on the front */
+    assert(bandCount==0 && !present_split(&cards[0]) && allocated && display==128);
+    overlay=FALSE;present_tick();
+    assert(bandCount==2 && !allocated && present_split(&cards[0]));
+    screenTop=0;display=1;n=bandCalls;present_tick();
+    assert(bandCount==0 && bandCalls==n+1 && !present_split(&cards[0]) && display==64);
+    present_tick();assert(bandCalls==n+1 && !present_active());
+    puts("presentation: cursor, split, bands, span cursor, damage and scanout lifetime passed");
     return 0;
 }
