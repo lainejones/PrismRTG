@@ -217,6 +217,7 @@ changed and copies the dragged screen with the card's blitter; a program
 drawing on a dragged screen keeps most of its speed on a 68030. Off,
 they cost nothing. Few programs have used it yet.
 
+Screens are dragged up and down only, never sideways.
 Vertical dragging composes the front and next RTG screen; native-chipset
 screens cannot be mixed into the split, and a screen of another size than
 the front one stays black while it is behind (a cut-off picture looked
