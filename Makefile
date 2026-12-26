@@ -138,7 +138,7 @@ TOOLS = prismgrab prismdiag iotime p2peek ddcprobe memwhere zztime lockwatch cmr
         wintest prismlog copperlists p96test cgxtest mirrortest trapwatch tmpltest ropcheck invcheck \
         vrampeek bigpointer movebench dragcheck dopusscreen busydraw stftest vramcheck \
         prismstate pencheck pentest icondraw scrolldamage clipdamage scrollbf areatest glpresent elltest \
-        texttest cliptest filltest
+        texttest cliptest filltest romtest
 $(foreach t,$(TOOLS),$(eval $(call prog,$(t),tools/$(t).c)))
 $(eval $(call prog,cgxbench,tools/cgxbench.c,,-lm))
 $(eval $(call prog,syscheck,tools/syscheck.c,,))
