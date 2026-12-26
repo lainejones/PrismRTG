@@ -2,7 +2,8 @@
  * Copyright (C) 2026 flype */
 /* Bobs (gels.c): Workbench drags a Bob for each file. However many there are,
  * the screen under them comes back at the next DrawGList, two screens at
- * once too, and without memory a Bob may be missing but leaves nothing. */
+ * once too, and without memory a Bob may be missing but leaves nothing.
+ * The screen is touched once a pass, by the finished picture: no flicker. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -77,10 +78,15 @@ static void *slots_AllocVec(ULONG size, ULONG flags)
 #define AllocVec(size, flags) slots_AllocVec(size, flags)
 #include "../src/gels.c"
 
+static struct BitMap *watched;              /* a screen, and the blits to it */
+static UWORD touches;
+
 /* render.c: from nowhere, a Bob's own pixels, all 255 */
 static void blit(const struct BitMap *s, LONG sx, LONG sy, struct BitMap *d, LONG dx, LONG dy, LONG w, LONG h)
 {
     LONG x, y;
+    if (d == watched)
+        touches++;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
             LONG fx = sx + x, fy = sy + y, tx = dx + x, ty = dy + y;
@@ -154,7 +160,11 @@ static void draw(struct Screen2 *s)
     struct Regs r;
     memset(&r, 0, sizeof(r));
     r.a[1] = (LONG)&s->rp;
+    watched = s->bm;
+    touches = 0;
     assert(h_DrawGList(&r));
+    if (bitmapsLeft < 0)
+        assert(touches == 1);
 }
 
 static void bobs_move(struct Screen2 *s, WORD n, WORD dx, WORD dy)

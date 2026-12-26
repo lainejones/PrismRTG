@@ -11,6 +11,8 @@
  * PrismRTG handles: its background is saved with ClipBlit, its image is
  * drawn with BltMaskBitMapRastPort (BltBitMapRastPort without OVERLAY),
  * and the background is put back at the next DrawGList, as the ROM does.
+ * All of it in a hidden bitmap, copied to the screen at once: done on the
+ * screen, a drag flickers, the more so the more Bobs it has.
  * Sprites (VSprites) can't be shown on an RTG screen and are left alone.
  */
 #include <exec/memory.h>
@@ -20,6 +22,7 @@
 #include <proto/graphics.h>
 #include "prismint.h"
 
+#define HIDDEN_MOST 4                /* times the Bobs' own area: a larger box is not copied */
 #define SAVES 16                     /* slots at first, and kept when no Bob is left; a drag of many
                                       * files is a Bob each, and takes more (saves_grow) */
 
@@ -37,6 +40,7 @@ static struct Saved firstSaves[SAVES];
 static struct Saved *saved = firstSaves;
 static ULONG savesMax = SAVES;       /* slots in saved[]                 */
 static ULONG savedN;                 /* slots in use, in drawing order   */
+static struct Saved hidden;          /* where a pass is put together     */
 static struct SignalSemaphore gelLock;
 static BOOL gelReady;
 
@@ -61,7 +65,7 @@ static BOOL saves_grow(void)
 }
 
 /* No Bob left on any screen: back to the first slots, the others' bitmaps freed. */
-static void saves_shrink(void)
+static void __attribute__((noinline)) saves_shrink(void)
 {
     ULONG i;
     if (saved == firstSaves)
@@ -75,6 +79,14 @@ static void saves_shrink(void)
     savesMax = SAVES;
 }
 
+/* Its bitmap can be as large as the screen: not kept between drags. */
+static void __attribute__((noinline)) hidden_free(void)
+{
+    if (hidden.bm)
+        FreeBitMap(hidden.bm);
+    hidden.bm = NULL;
+}
+
 /* PrismD is quitting: drop the saved backgrounds. */
 void gels_quit(void)
 {
@@ -84,6 +96,7 @@ void gels_quit(void)
     ObtainSemaphore(&gelLock);
     savedN = 0;
     saves_shrink();
+    hidden_free();
     for (i = 0; i < SAVES; i++) {
         if (saved[i].bm)
             FreeBitMap(saved[i].bm);
@@ -168,31 +181,127 @@ static inline void bob_draw(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
     }
 }
 
-/* The DrawGList pass for rp: every Bob off (backgrounds back, last drawn
- * first), then the Bobs on the list drawn again. Under gelLock. */
-static void gels_draw(struct RastPort *rp, struct GelsInfo *gi)
+/* The pass: its RastPort and list, and where it draws, the hidden bitmap or
+ * rp itself. Static, as gr: the deepest blit chain is right at the stack
+ * budget, and arguments count too. */
+static struct RastPort *passRp;
+static struct GelsInfo *passGi;
+static struct RastPort *to;
+static WORD toX, toY;                /* rp's coordinates of its corner   */
+static WORD boxW, boxH;              /* what it holds of rp, 0: it is rp */
+static LONG boxX0, boxY0, boxX1, boxY1;
+static ULONG boxArea;                /* of the rectangles in the box     */
+
+static void box_add(WORD x, WORD y, WORD w, WORD h)
 {
-    struct VSprite *vs, *next;
+    if (x < boxX0) boxX0 = x;
+    if (y < boxY0) boxY0 = y;
+    if (x + w > boxX1) boxX1 = x + w;
+    if (y + h > boxY1) boxY1 = y + h;
+    boxArea += (ULONG)w * h;
+}
+
+/* A Bob the pass draws */
+static inline BOOL bob_shown(const struct VSprite *vs)
+{
+    return !(vs->Flags & VSPRITE) && vs->VSBob && vs->Width > 0 && vs->Height > 0 && vs->ImageData;
+}
+
+/* Room for the box, which changes with every step of a drag: some to spare,
+ * and never smaller than before, so as not to allocate each time. */
+static BOOL hidden_room(WORD w, WORD h)
+{
+    w = (w + 63) & ~63;
+    h = (h + 63) & ~63;
+    if (hidden.bm && w < hidden.bmW)
+        w = hidden.bmW;
+    if (hidden.bm && h < hidden.bmH)
+        h = hidden.bmH;
+    return save_room(&hidden, passRp, w, h);
+}
+
+/* Chooses where the pass draws: the hidden bitmap, if the box of all it
+ * changes is an eighth of the screen at most, or a few times the Bobs' own
+ * area (else more would be copied than drawn), and there is the memory; or
+ * rp. Out of line and without a blit: nothing of it is on the stack under one. */
+static void __attribute__((noinline)) hidden_choose(void)
+{
+    struct VSprite *vs;
     ULONG i;
 
-    /* Take the Bobs off: backgrounds back, last drawn first. */
+    to = passRp;
+    toX = toY = 0;
+    boxW = boxH = 0;
+    boxX0 = boxY0 = 32767;
+    boxX1 = boxY1 = -32768;
+    boxArea = 0;
+    for (i = 0; i < savedN; i++)
+        if (saved[i].rp == passRp && saved[i].valid)
+            box_add(saved[i].x, saved[i].y, saved[i].w, saved[i].h);
+    for (vs = passGi->gelHead->NextVSprite; vs && vs != passGi->gelTail; vs = vs->NextVSprite)
+        if (bob_shown(vs) && !(vs->VSBob->Flags & BOBSAWAY))
+            box_add(vs->X, vs->Y, vs->Width * 16, vs->Height);
+    if (!boxArea || boxX1 - boxX0 > 4096 || boxY1 - boxY0 > 4096)
+        return;
+    i = (ULONG)(boxX1 - boxX0) * (boxY1 - boxY0);
+    if ((i > (ULONG)passRp->BitMap->BytesPerRow * passRp->BitMap->Rows && i / HIDDEN_MOST > boxArea) ||
+        !hidden_room(boxX1 - boxX0, boxY1 - boxY0))
+        return;
+    boxW = boxX1 - boxX0;
+    boxH = boxY1 - boxY0;
+    to = &hidden.srp;
+    toX = boxX0;
+    toY = boxY0;
+}
+
+/* Every Bob of rp off: backgrounds back, last drawn first. */
+static void __attribute__((noinline)) bobs_off(void)
+{
+    ULONG i;
     for (i = savedN; i-- > 0; )
-        if (saved[i].rp == rp && saved[i].valid) {
-            clip_blit(&saved[i].srp, 0, 0, rp, saved[i].x, saved[i].y, saved[i].w, saved[i].h);
+        if (saved[i].rp == passRp && saved[i].valid) {
+            clip_blit(&saved[i].srp, 0, 0, to, saved[i].x - toX, saved[i].y - toY, saved[i].w, saved[i].h);
             saved[i].valid = FALSE;
         }
     /* free this rp's slots for the new frame (the bitmaps stay for reuse) */
     for (i = 0; i < savedN; i++)
-        if (saved[i].rp == rp)
+        if (saved[i].rp == passRp)
             saved[i].rp = NULL;
     while (savedN && !saved[savedN - 1].rp)
         savedN--;
+}
 
-    for (vs = gi->gelHead->NextVSprite; vs && vs != gi->gelTail; vs = next) {
+/* A free slot for the background under vs, NULL without the memory. Without
+ * its blit, and out of line, for the stack. */
+static struct Saved * __attribute__((noinline)) bob_slot(struct VSprite *vs)
+{
+    struct Saved *s;
+    ULONG i;
+    for (i = 0; i < savesMax && saved[i].rp; i++)
+        ;
+    if (i == savesMax && !saves_grow())
+        return NULL;
+    s = &saved[i];
+    if (!save_room(s, passRp, vs->Width * 16, vs->Height))
+        return NULL;
+    s->rp = passRp;
+    s->x = vs->X; s->y = vs->Y; s->w = vs->Width * 16; s->h = vs->Height;
+    s->valid = TRUE;
+    if (i >= savedN)
+        savedN = i + 1;
+    vs->Flags |= BACKSAVED;
+    return s;
+}
+
+/* The Bobs on the list drawn, in its order. */
+static void __attribute__((noinline)) bobs_on(void)
+{
+    struct VSprite *vs, *next;
+
+    for (vs = passGi->gelHead->NextVSprite; vs && vs != passGi->gelTail; vs = next) {
         struct Bob *b = vs->VSBob;
-        WORD w = vs->Width * 16, h = vs->Height;
         next = vs->NextVSprite;
-        if ((vs->Flags & VSPRITE) || !b || w <= 0 || h <= 0 || !vs->ImageData)
+        if (!bob_shown(vs))
             continue;
         if (b->Flags & BOBSAWAY) {
             /* RemBob: off the list, and the program told it is gone */
@@ -202,44 +311,54 @@ static void gels_draw(struct RastPort *rp, struct GelsInfo *gi)
             continue;
         }
         if (vs->Flags & SAVEBACK) {
-            struct Saved *s = NULL;
-            for (i = 0; i < savesMax; i++)
-                if (!saved[i].rp) { s = &saved[i]; break; }
-            if (!s && saves_grow())
-                s = &saved[i];
-            if (!s || !save_room(s, rp, w, h))
+            struct Saved *s = bob_slot(vs);
+            if (!s)
                 continue;            /* drawn, it could never be taken off */
-            s->rp = rp;
-            s->x = vs->X; s->y = vs->Y; s->w = w; s->h = h;
-            clip_blit(rp, vs->X, vs->Y, &s->srp, 0, 0, w, h);
-            s->valid = TRUE;
-            if (i >= savedN)
-                savedN = i + 1;
-            vs->Flags |= BACKSAVED;
+            clip_blit(to, s->x - toX, s->y - toY, &s->srp, 0, 0, s->w, s->h);
         }
         bob_bitmap(vs, &img);
-        bob_draw(rp, vs->X, vs->Y, w, h,
+        bob_draw(to, vs->X - toX, vs->Y - toY, vs->Width * 16, vs->Height,
                  (vs->Flags & OVERLAY) && b->ImageShadow ? (PLANEPTR)b->ImageShadow : NULL);
         vs->OldX = vs->X;
         vs->OldY = vs->Y;
         b->Flags |= BDRAWN;
     }
-    if (!savedN)
-        saves_shrink();
+}
+
+/* The box from rp to the hidden bitmap, and back: all the screen shows of a pass. */
+static void __attribute__((noinline)) box_take(void)
+{
+    if (boxW)
+        clip_blit(passRp, toX, toY, to, 0, 0, boxW, boxH);
+}
+static void __attribute__((noinline)) box_show(void)
+{
+    if (boxW)
+        clip_blit(to, 0, 0, passRp, toX, toY, boxW, boxH);
 }
 
 /* DrawGList(rp a1, vp a0) */
 LONG h_DrawGList(struct Regs *r)
 {
-    struct RastPort *rp = (struct RastPort *)r->a[1];
-    struct GelsInfo *gi;
+    struct RastPort *drp = (struct RastPort *)r->a[1];
 
-    if (!rp || !rp->BitMap || !pbm_get(rp->BitMap) || !gelReady)
+    if (!drp || !drp->BitMap || !pbm_get(drp->BitMap) || !gelReady)
         return 0;                    /* not ours: the ROM's GELs        */
-    if (!(gi = rp->GelsInfo) || !gi->gelHead)
+    if (!drp->GelsInfo || !drp->GelsInfo->gelHead)
         return 1;
+    /* every Bob off, then those on the list drawn again */
     ObtainSemaphore(&gelLock);
-    gels_draw(rp, gi);
+    passRp = drp;
+    passGi = drp->GelsInfo;
+    hidden_choose();
+    box_take();
+    bobs_off();
+    bobs_on();
+    box_show();
+    if (!savedN) {
+        saves_shrink();
+        hidden_free();
+    }
     ReleaseSemaphore(&gelLock);
     return 1;
 }

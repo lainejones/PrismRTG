@@ -41,7 +41,7 @@ one of these files, the test needs a matching stub.
 | `div.c` | `div.h`: the divisions by a constant without a 64-bit product, against the plain ones |
 | `shadow_upload.c` | `bitmap.c` shadow uploads racing a writer, partial-write failure, readback, eviction to fast RAM and back, low memory |
 | `friend_bitmaps.c` | `bitmap.c` `AllocBitMap` with a Prism friend: shallower than the friend (Viaduct's 1-plane font) goes to graphics.library as a standard planar bitmap; the friend's depth, deeper, or `BMF_MINPLANES` is chunky in the friend's format; the chip plane all bitmaps share, larger when one needs it, freed with the last |
-| `gels.c` | `gels.c`: up to 100 Bobs moved, on two screens at once, the background back under each at every `DrawGList` and `RemIBob`; without memory nothing stays behind |
+| `gels.c` | `gels.c`: up to 100 Bobs moved, on two screens at once, the background back under each at every `DrawGList` and `RemIBob`, the screen touched once a pass; without memory nothing stays behind |
 | `pointer_mode.c` | `pointer.c`: hardware cursor used or dropped per mode |
 | `swpointer_move.c` | `pointer.c`: the software pointer moving in the shown bitmap - never a picture without the whole pointer, background right after every move (overlapping, far, at an edge) |
 | `presentation.c` | `present.c` + `pointer.c`: no composition for the pointer alone, PIP/dragging composition, shadow-mode in-place scanout, split screens, bands (screens behind pulled down, of another depth, paged out, refused, kept until a composed frame is ready), the cursor on a span screen, damage-only writes, allocation/upload failure keeps the hardware sprite, software sprite with save-under, CLUT remapping |
