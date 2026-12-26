@@ -20,7 +20,8 @@
 #include <proto/graphics.h>
 #include "prismint.h"
 
-#define SAVES 16                     /* Bobs on screen at once (Workbench: a few) */
+#define SAVES 16                     /* slots at first, and kept when no Bob is left; a drag of many
+                                      * files is a Bob each, and takes more (saves_grow) */
 
 /* A Bob's saved background: where it came from, and a bitmap of the
  * screen's kind holding it (kept between calls, grown when needed) */
@@ -32,8 +33,10 @@ struct Saved {
     UWORD bmW, bmH;
     struct RastPort srp;
 };
-static struct Saved saved[SAVES];
-static UBYTE savedN;                 /* slots in use, in drawing order   */
+static struct Saved firstSaves[SAVES];
+static struct Saved *saved = firstSaves;
+static ULONG savesMax = SAVES;       /* slots in saved[]                 */
+static ULONG savedN;                 /* slots in use, in drawing order   */
 static struct SignalSemaphore gelLock;
 static BOOL gelReady;
 
@@ -43,20 +46,50 @@ void gels_init(void)
     gelReady = TRUE;
 }
 
+/* Twice the slots. FALSE without the memory: the slots stay as they were. */
+static BOOL saves_grow(void)
+{
+    struct Saved *more;
+    if (!(more = AllocVec(2 * savesMax * sizeof(*more), MEMF_ANY | MEMF_CLEAR)))
+        return FALSE;
+    CopyMem(saved, more, savesMax * sizeof(*more));
+    if (saved != firstSaves)
+        FreeVec(saved);
+    saved = more;
+    savesMax *= 2;
+    return TRUE;
+}
+
+/* No Bob left on any screen: back to the first slots, the others' bitmaps freed. */
+static void saves_shrink(void)
+{
+    ULONG i;
+    if (saved == firstSaves)
+        return;
+    for (i = SAVES; i < savesMax; i++)
+        if (saved[i].bm)
+            FreeBitMap(saved[i].bm);
+    CopyMem(saved, firstSaves, sizeof(firstSaves));
+    FreeVec(saved);
+    saved = firstSaves;
+    savesMax = SAVES;
+}
+
 /* PrismD is quitting: drop the saved backgrounds. */
 void gels_quit(void)
 {
-    UBYTE i;
+    ULONG i;
     if (!gelReady)
         return;
     ObtainSemaphore(&gelLock);
+    savedN = 0;
+    saves_shrink();
     for (i = 0; i < SAVES; i++) {
         if (saved[i].bm)
             FreeBitMap(saved[i].bm);
         saved[i].bm = NULL;
         saved[i].rp = NULL;
     }
-    savedN = 0;
     ReleaseSemaphore(&gelLock);
 }
 
@@ -140,10 +173,10 @@ static inline void bob_draw(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h,
 static void gels_draw(struct RastPort *rp, struct GelsInfo *gi)
 {
     struct VSprite *vs, *next;
-    WORD i;
+    ULONG i;
 
     /* Take the Bobs off: backgrounds back, last drawn first. */
-    for (i = savedN - 1; i >= 0; i--)
+    for (i = savedN; i-- > 0; )
         if (saved[i].rp == rp && saved[i].valid) {
             clip_blit(&saved[i].srp, 0, 0, rp, saved[i].x, saved[i].y, saved[i].w, saved[i].h);
             saved[i].valid = FALSE;
@@ -152,6 +185,8 @@ static void gels_draw(struct RastPort *rp, struct GelsInfo *gi)
     for (i = 0; i < savedN; i++)
         if (saved[i].rp == rp)
             saved[i].rp = NULL;
+    while (savedN && !saved[savedN - 1].rp)
+        savedN--;
 
     for (vs = gi->gelHead->NextVSprite; vs && vs != gi->gelTail; vs = next) {
         struct Bob *b = vs->VSBob;
@@ -168,17 +203,19 @@ static void gels_draw(struct RastPort *rp, struct GelsInfo *gi)
         }
         if (vs->Flags & SAVEBACK) {
             struct Saved *s = NULL;
-            for (i = 0; i < SAVES; i++)
+            for (i = 0; i < savesMax; i++)
                 if (!saved[i].rp) { s = &saved[i]; break; }
-            if (s && save_room(s, rp, w, h)) {
-                s->rp = rp;
-                s->x = vs->X; s->y = vs->Y; s->w = w; s->h = h;
-                clip_blit(rp, vs->X, vs->Y, &s->srp, 0, 0, w, h);
-                s->valid = TRUE;
-                if (s - saved >= savedN)
-                    savedN = s - saved + 1;
-                vs->Flags |= BACKSAVED;
-            }
+            if (!s && saves_grow())
+                s = &saved[i];
+            if (!s || !save_room(s, rp, w, h))
+                continue;            /* drawn, it could never be taken off */
+            s->rp = rp;
+            s->x = vs->X; s->y = vs->Y; s->w = w; s->h = h;
+            clip_blit(rp, vs->X, vs->Y, &s->srp, 0, 0, w, h);
+            s->valid = TRUE;
+            if (i >= savedN)
+                savedN = i + 1;
+            vs->Flags |= BACKSAVED;
         }
         bob_bitmap(vs, &img);
         bob_draw(rp, vs->X, vs->Y, w, h,
@@ -187,6 +224,8 @@ static void gels_draw(struct RastPort *rp, struct GelsInfo *gi)
         vs->OldY = vs->Y;
         b->Flags |= BDRAWN;
     }
+    if (!savedN)
+        saves_shrink();
 }
 
 /* DrawGList(rp a1, vp a0) */
