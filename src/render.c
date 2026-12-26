@@ -629,6 +629,25 @@ static UBYTE src_planes(const struct Surf *s)
     return depth >= 8 ? 0xff : (1 << depth) - 1;
 }
 
+/* Rows that move sideways by less than this overlap themselves closely. In
+ * VRAM the CPU does not cache, reading that near to what was just written can
+ * be very slow: a 968x566 window at 32 bits, 2 pixels to the side, took 86 ms
+ * by memmove and takes 6 by a row in fast RAM (PiStorm, Raspberry Pi CM5;
+ * 64 bytes and more: 6 either way). Every step of a window moved with its
+ * contents is such a copy. */
+#define NEAR_BYTES 64
+
+/* Such rows, h of them, each read whole before it is written. d: the first
+ * one's new place, shift bytes after the old one. */
+static __attribute__((noinline)) void shift_rows(UBYTE *d, LONG shift, ULONG bpr, ULONG bytes, WORD h)
+{
+    UBYTE *row = (UBYTE *)rgbRow + ((ULONG)(d - shift) & 3);    /* both read and written by aligned longwords */
+    for (; h > 0; h--, d += bpr) {
+        copy_row(d - shift, row, bytes);
+        copy_row(row, d, bytes);
+    }
+}
+
 static void blit(struct Surf *s, WORD sx, WORD sy, struct Surf *d, WORD dx, WORD dy,
                  WORD w, WORD h, UBYTE mt, UBYTE mask)
 {
@@ -708,6 +727,13 @@ static void blit(struct Surf *s, WORD sx, WORD sy, struct Surf *d, WORD dx, WORD
             if (res == PR_DONE ||
                 (res != PR_DECLINED && same && sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h))
                 return;
+        }
+        if (same && dy == sy && s->p && s->p->inVram) {
+            LONG shift = (LONG)(dx - sx) * d->bpp;
+            if (shift > -NEAR_BYTES && shift < NEAR_BYTES) {
+                shift_rows(d->pix + (ULONG)dy * d->bpr + (ULONG)dx * d->bpp, shift, d->bpr, bytes, h);
+                return;
+            }
         }
         if (same && dy > sy) {
             for (y = h - 1; y >= 0; y--)

@@ -35,7 +35,7 @@ one of these files, the test needs a matching stub.
 | `zz_surfaces.c` | ZZ9000 mailbox commands: 15-bit fills/lines via the 565 colour mode, same-surface vs. between-surface byte copies, declines (`drv_zz9000.c`) |
 | `zz9000_modes.c` | ZZ9000 mode selection: firmware presets with their refresh rates, custom modelines for other sizes and rates (GTF, CVT reduced blanking over 165 MHz), the PLL tuple against the firmware's own search, refusals, the staged commit (`drv_zz9000.c`) |
 | `zz9000_xacp.c` | ZZ9000 probe by firmware version: BlitterStudio 2.x as before, XACP-ZZ9000 (1.19 and up) with the pre-2.9 layout and no overlay, DPMS or gamma, older 1.x and a dead bus refused (`drv_zz9000.c`) |
-| `render_replay.c` | `render.c` fill/line/template/blit: CPU replay after a failed or retried hardware op, read-modify-write guards |
+| `render_replay.c` | `render.c` fill/line/template/blit: CPU replay after a failed or retried hardware op, read-modify-write guards; copies to the side, near and far |
 | `damage.c` | `changed_span` (shadow damage spans) |
 | `row16.c` | `row16.h`: rows of RGB, RGBA, ARGB, grey and colour-table pixels to every 15/16-bit format, against `rgb16`, at odd and even addresses; every 15/16-bit pixel back to RGB, against `rgb32` |
 | `div.c` | `div.h`: the divisions by a constant without a 64-bit product, against the plain ones |
