@@ -14,7 +14,7 @@ void dbg(const char *fmt,...) { (void)fmt; } /* PrismD's debug log */
 enum PrismResult pbm_hw_fill(struct PBitMap *p,UBYTE b,UWORD x,UWORD y,UWORD w,UWORD h,ULONG c)
 { (void)w;(void)h;p->pix[y*p->bpr+x*p->bpp]=0xee;hw_calls++;if(b==3)hw_fill_colour=c;return outcome; }
 enum PrismResult pbm_hw_copy(struct PBitMap *s,struct PBitMap *d,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h)
-{ (void)s;(void)sx;(void)sy;(void)w;(void)h;d->pix[dy*d->bpr+dx*d->bpp]=0xee;hw_calls++;return outcome; }
+{ (void)s;(void)sx;(void)sy;(void)w;(void)h;if(outcome==PR_DECLINED)return outcome;d->pix[dy*d->bpr+dx*d->bpp]=0xee;hw_calls++;return outcome; }
 /* no card here: render.c inverts by itself */
 BOOL pbm_invert(struct PBitMap *p,WORD x,WORD y,WORD w,WORD h)
 { return FALSE; }
@@ -28,6 +28,34 @@ enum PrismResult pbm_hw_planar(const struct PrismPlanar *s,struct PBitMap *p,UWO
 { (void)s;(void)p;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mt;(void)mask;return PR_DECLINED; }
 enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *s,struct PBitMap *p,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mask,const UBYTE *m,ULONG mb)
 { (void)s;(void)p;(void)sx;(void)sy;(void)dx;(void)dy;(void)w;(void)h;(void)mask;(void)m;(void)mb;return PR_DECLINED; }
+/* A copy inside one bitmap in VRAM, without a blitter: to either side, in every
+ * pixel size, against memmove; the bytes around stay. Closer than NEAR_BYTES a
+ * row goes through rgbRow, further away or in fast RAM not. */
+static void sideways(void)
+{
+    enum { W=90,H=3,X=70 };
+    static const WORD dist[]={0,1,2,3,4,5,7,8,9,15,16,17,21,22,31,32,33,63,64,65,X},widths[]={1,2,3,7,W};
+    static const UBYTE fmts[]={0,PF_CLUT8,PF_RGB565BE,PF_BGR24,PF_ARGB32};
+    static UBYTE pix[H*(X*2+W)*4+8],want[sizeof(pix)];
+    static struct PrismBoard plain;
+    struct PBitMap p={0};
+    UWORD bpp,k,n,y;ULONG i,odd,ram;
+    outcome=PR_DECLINED;
+    for(ram=0;ram<2;ram++) for(bpp=1;bpp<=4;bpp++) for(odd=0;odd<2;odd++) for(k=0;k<5;k++) for(n=0;n<42;n++) {
+        WORD w=widths[k],dx=n&1 ? -dist[n>>1] : dist[n>>1];
+        ULONG bpr=(X*2+W)*bpp;LONG shift=(LONG)dx*bpp;
+        struct Surf s={pix+odd,bpr,bpp,NULL,NULL,fmts[bpp],NULL,X*2+W,H,&p};
+        BOOL near=!ram && shift>-NEAR_BYTES && shift<NEAR_BYTES;
+        p.card=&cards[0];p.bd=&plain;p.pix=pix+odd;p.w=s.w;p.h=H;p.bpr=bpr;p.bpp=bpp;p.fmt=fmts[bpp];p.inVram=!ram;
+        for(i=0;i<sizeof(pix);i++) pix[i]=want[i]=(UBYTE)(i*7+(i>>8));
+        for(y=0;y<H;y++) memmove(want+odd+y*bpr+(X+dx)*bpp,want+odd+y*bpr+X*bpp,(ULONG)w*bpp);
+        memset(rgbRow,0xa5,16);
+        blit(&s,X,0,&s,X+dx,0,w,H,0xc0,255);
+        assert(!memcmp(pix,want,sizeof(pix)));
+        if((ULONG)w*bpp>=8) assert((rgbRow[1]!=0xa5a5a5a5)==near);
+    }
+}
+
 int main(void)
 {
     UBYTE pixels[64*8*4],bits[8]={0x80,0x80,0x80,0x80,0x80,0x80,0x80,0x80};
@@ -168,5 +196,6 @@ int main(void)
         for(i=0;i<4;i++)assert(d16[i]==(UWORD)~spix16[i]);
         assert(d16[4]==0x5353);
     }
+    sideways();
     puts("Overwrite replay and RMW guards passed");return 0;
 }
