@@ -912,8 +912,10 @@ static UBYTE rule(UBYTE dm, BOOL bit, UBYTE fg, UBYTE bg, UBYTE *pen)
 {
     if (dm & INVERSVID)
         bit = !bit;
+    /* with JAM2 as well the ROM inverts under the clear bits too (its
+     * minterm is "picture inverted", whatever the pattern or the letters) */
     if (dm & COMPLEMENT)
-        return bit ? 2 : 0;
+        return (bit || (dm & JAM2)) ? 2 : 0;
     if (bit) { *pen = fg; return 1; }
     if (dm & JAM2) { *pen = bg; return 1; }
     return 0;
@@ -1934,6 +1936,8 @@ struct LineCtx {
     struct RastPort *rp;
     WORD x0, y0, x1, y1;         /* rp coordinates                         */
     UWORD ptrn;
+    UBYTE cnt;                   /* the pattern bit of the first pixel (linpatcnt) */
+    BOOL oneDot;                 /* ONE_DOT: one pixel in each row         */
     BOOL skipFirst;              /* (x0,y0) was the previous line's end    */
 };
 
@@ -2250,12 +2254,12 @@ static void line_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 {
     struct LineCtx *l = ctx;
     struct RastPort *rp = l->rp;
-    WORD x = l->x0, y = l->y0, dx, dy, sx, sy, n = 0;
+    WORD x = l->x0, y = l->y0, dx, dy, sx, sy, n = 0, rowy;
     LONG dx2, dy2, err, e2;
     UBYTE fg = rp->FgPen, bg = rp->BgPen;
 
     /* solid pattern, plain JAM1/JAM2 drawing in the foreground pen */
-    if (l->ptrn == 0xffff && rp->Mask == 0xff && !(rp->DrawMode & (COMPLEMENT | INVERSVID))) {
+    if (l->ptrn == 0xffff && !l->oneDot && rp->Mask == 0xff && !(rp->DrawMode & (COMPLEMENT | INVERSVID))) {
         if (p->bd->drawLine && line_direct(p, l, bx0, by0, bx1, by1, ox, oy, fg))
             return;
         line_solid(p, l, bx0, by0, bx1, by1, ox, oy, fg);
@@ -2269,12 +2273,25 @@ static void line_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     dx2 = 2 * (LONG)dx;
     dy2 = 2 * (LONG)dy;
     err = dx2 - dy2 + (dx > dy ? -1 : dx < dy ? 1 : 0);   /* see line_solid */
+    rowy = y - 1;                            /* not the first row's */
     for (;;) {
         WORD px = x + ox, py = y + oy;
-        if (px >= bx0 && px <= bx1 && py >= by0 && py <= by1 && !(n == 0 && l->skipFirst)) {
+        /* ONE_DOT (the blitter's single-dot mode, made for the outlines of
+         * shapes it fills): of a flat line's pixels in one row only the
+         * first one drawn. The pattern goes on over those left out. */
+        BOOL dot = !l->oneDot || y != rowy;
+        rowy = y;
+        if (dot && px >= bx0 && px <= bx1 && py >= by0 && py <= by1) {
             UBYTE pen = 0;
-            BOOL bit = (l->ptrn >> (15 - (n & 15))) & 1;
+            /* the ROM's pattern bit: linpatcnt for the first pixel, one
+             * lower for each one after it */
+            BOOL bit = (l->ptrn >> ((l->cnt - n) & 15)) & 1;
             UBYTE op = rule(rp->DrawMode, bit, fg, bg, &pen);
+            /* the corner a COMPLEMENT polyline has drawn already: the ROM
+             * inverts it once more before the line, so it stays where the
+             * line draws it and changes where the pattern has a gap */
+            if (n == 0 && l->skipFirst)
+                op = op ? 0 : 2;
             put_px(p, p->pix + (ULONG)py * p->bpr, px, op, pen, rp->Mask);
         }
         if (x == l->x1 && y == l->y1)
@@ -2294,12 +2311,22 @@ static void do_draw(struct RastPort *rp, WORD x1, WORD y1)
     l.rp = rp;
     l.x0 = x0; l.y0 = y0; l.x1 = x1; l.y1 = y1;
     l.ptrn = rp->LinePtrn;
+    l.cnt = rp->linpatcnt;
+    l.oneDot = (rp->Flags & ONE_DOT) != 0;
     /* Move() sets FRST_DOT and every Draw() clears it, so a polyline draws
      * each vertex once, with the segment that ends there. Only COMPLEMENT
-     * can tell: drawn twice, a vertex flips back to the background. */
-    l.skipFirst = !(rp->Flags & FRST_DOT) && (rp->DrawMode & COMPLEMENT);
+     * can tell: drawn twice, a vertex flips back to the background. With
+     * JAM2 as well the ROM draws it twice all the same. */
+    l.skipFirst = !(rp->Flags & FRST_DOT) && (rp->DrawMode & (COMPLEMENT | JAM2)) == COMPLEMENT;
     rp->Flags &= ~FRST_DOT;
-    if (l.ptrn == 0xffff && (x0 == x1 || y0 == y1) && !(rp->DrawMode & (COMPLEMENT | INVERSVID))) {
+    /* The pattern runs on through a polyline: Move() starts it at bit 15,
+     * each line takes it back by its longer side, so its last pixel and
+     * the next line's first share a bit (as in the ROM). */
+    {
+        WORD dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;
+        rp->linpatcnt -= dx > dy ? dx : dy;
+    }
+    if (l.ptrn == 0xffff && !l.oneDot && (x0 == x1 || y0 == y1) && !(rp->DrawMode & (COMPLEMENT | INVERSVID))) {
         /* solid horizontal/vertical: a 1-pixel fill */
         struct PenCtx c;
         c.pen = rp->FgPen;
@@ -2600,7 +2627,8 @@ static void expand_deep(struct PBitMap *p, UBYTE *d, WORD n, const UBYTE *src, L
         return;
     }
     for (i = 0; i < n; i += 8, bp += 8) {
-        if (!(v = get8(src, bp) ^ invb))
+        /* COMPLEMENT with JAM2: the whole rectangle (see expand_row) */
+        if (!(v = (dm & JAM2) ? 0xff : get8(src, bp) ^ invb))
             continue;
         cnt = (n - i < 8) ? n - i : 8;
         for (k = 0; k < cnt; k++)
@@ -2631,8 +2659,11 @@ static void expand_row(struct PBitMap *p, WORD y, WORD bx0, WORD bx1,
         return;
     }
     if (dm & COMPLEMENT) {
+        /* with JAM2 as well the ROM inverts the whole rectangle, under the
+         * clear bits too: its minterm is "picture inverted", whatever the
+         * template says (as a fill does, fill_rect) */
         for (i = 0; i < n; i += 8, bp += 8) {
-            if (!(v = get8(src, bp) ^ invb))
+            if (!(v = (dm & JAM2) ? 0xff : get8(src, bp) ^ invb))
                 continue;
             cnt = (n - i < 8) ? n - i : 8;
             for (k = 0; k < cnt; k++)
@@ -3174,7 +3205,7 @@ static __attribute__((noinline)) BOOL text_fixed8(struct RastPort *rp, struct Te
 static __attribute__((noinline)) void text_general(struct RastPort *rp, struct TextFont *tf, const UBYTE *str,
                                                    WORD count, UBYTE *pool, UBYTE style)
 {
-    WORD i, smear, x0, x1, width, cx, top, itl = 0, itr = 0;
+    WORD i, smear, x0, x1, width, cx, top, itl, itr = 0;
     const ULONG *loc = tf->tf_CharLoc;
     const WORD *space = tf->tf_CharSpace, *kern = tf->tf_CharKern;
     UBYTE *stackbuf = pool, *tmpl;
@@ -3202,6 +3233,9 @@ static __attribute__((noinline)) void text_general(struct RastPort *rp, struct T
     width = cx;
     /* the smear widens the string once, at its end */
     if (width + smear > x1) x1 = width + smear;
+    /* a font that runs from right to left: the pen ends left of where it
+     * began, and the ROM's extent has its places in it as well */
+    if (width < x0) x0 = width;
     if (style & FSF_ITALIC) {
         /* as far as the top row leans right and the bottom row left */
         itr = tf->tf_Baseline / 2;
@@ -3262,8 +3296,10 @@ static __attribute__((noinline)) void text_general(struct RastPort *rp, struct T
             row_shift(tmpl + gy * tbpr, tbpr, d >= 0 ? d / 2 : -((1 - d) / 2));
         }
     }
+    /* over the whole extent, as the ROM: with negative spacing or kerning
+     * the last letter reaches past the pen, and the line goes with it */
     if ((style & FSF_UNDERLINED) && tf->tf_Baseline + 1 < tf->tf_YSize)
-        row_underline(tmpl + (tf->tf_Baseline + 1) * tbpr, tbpr, -itl - x0, width + smear + itr - x0);
+        row_underline(tmpl + (tf->tf_Baseline + 1) * tbpr, tbpr, 0, x1 - x0);
 
     top = rp->cp_y - tf->tf_Baseline;
     t.rp = rp;
@@ -3278,6 +3314,168 @@ static __attribute__((noinline)) void text_general(struct RastPort *rp, struct T
         FreeVec(tmpl);
     text_buf_put(pool);
     rp->cp_x += width;
+}
+
+/* ---- colour fonts ---------------------------------------------------------
+ * A ColorTextFont has a picture of its letters for each of ctf_Depth planes;
+ * a pixel's colour is its bits in them. What graphics.library makes of that
+ * (measured, tools/romtest.c), a plane of the picture at a time:
+ *   - the planes the font has get the colour's bits, the others the pen's
+ *     where the pixel is "the pen's": with CTF_MAPCOLOR the pixels of colour
+ *     ctf_FgColor, and the underline;
+ *   - JAM1 clears what has a colour (inverse text: what has not all bits) and
+ *     ORs the planes in, JAM2 replaces, COMPLEMENT inverts with them,
+ *     COMPLEMENT with JAM2 inverts the rectangle; INVERSVID inverts the planes.
+ * Here that is worked out per pixel on the pen and written where it changes
+ * the picture. Rare and slow: titling fonts in a paint program. */
+struct CTextCtx {
+    struct RastPort *rp;
+    const UBYTE *planes;         /* d templates of rows * bpr bytes, one after the other */
+    const UBYTE *line;           /* the underline's row, or NULL             */
+    ULONG bpr, size;
+    WORD tx, ty, lineRow;
+    UBYTE d, fg;                 /* planes, ctf_FgColor                      */
+    BOOL map;
+};
+
+static void ctext_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
+                     WORD ox, WORD oy, void *ctx)
+{
+    struct CTextCtx *c = ctx;
+    struct RastPort *rp = c->rp;
+    struct Surf s;
+    UBYTE dm = rp->DrawMode & 7, mask = rp->Mask, pen = rp->FgPen, d = c->d;
+    UBYTE dmask = (UBYTE)((1 << d) - 1), up = (UBYTE)~dmask, zero = up & ~pen;
+    BOOL not = (dm & INVERSVID) != 0;
+    WORD y, w = bx1 - bx0 + 1;
+
+    if (w > MAXW) w = MAXW;
+    surf_from(p->bm, p, &s);
+    for (y = by0; y <= by1; y++) {
+        LONG ry = y - oy - c->ty, bit0 = bx0 - ox - c->tx;
+        const UBYTE *base = c->planes + ry * c->bpr;
+        const UBYTE *lrow = (c->line && ry == c->lineRow) ? c->line : NULL;
+        WORD x, run = -1;
+        surf_read(&s, bx0, y, w, rowB);
+        for (x = 0; x < w; x++) {
+            LONG bit = bit0 + x;
+            UBYTE col = 0, k, old = rowB[x], val, src, nw;
+            BOOL u, mm, any;
+            for (k = 0; k < d; k++)
+                if (base[k * c->size + (bit >> 3)] & (0x80 >> (bit & 7)))
+                    col |= 1 << k;
+            u = lrow && (lrow[bit >> 3] & (0x80 >> (bit & 7))) && !col;
+            mm = (c->map && col == c->fg) || u;
+            val = mm ? (pen & dmask) : col;
+            any = not ? ((~val & dmask) != 0) : (val != 0);
+            if (d < 8) {
+                UBYTE v = pen >> d;
+                if (!not) { if (v && mm) any = TRUE; }
+                else if (v != (UBYTE)(0xff >> d) || !mm) any = TRUE;
+            }
+            /* nothing mapped to nothing: not there at all */
+            if (!not && !c->fg && !pen && mm && !u)
+                any = FALSE;
+            src = (val | (mm ? up : 0)) & ~zero;
+            if (not) src = ~src;
+            if ((dm & (JAM2 | COMPLEMENT)) == (JAM2 | COMPLEMENT)) nw = ~old;
+            else if (dm & COMPLEMENT)                              nw = old ^ src;
+            else if (dm & JAM2)                                    nw = src;
+            else                                                   nw = (any ? 0 : old) | src;
+            nw = (old & ~mask) | (nw & mask);
+            rowC[x] = nw;
+            /* only what changes is written: on a true colour screen the
+             * rest is not a pen's colour to begin with */
+            if (nw != old) {
+                if (run < 0) run = x;
+            } else if (run >= 0) {
+                surf_write(&s, bx0 + run, y, x - run, rowC + run, 0xff);
+                run = -1;
+            }
+        }
+        if (run >= 0)
+            surf_write(&s, bx0 + run, y, w - run, rowC + run, 0xff);
+    }
+}
+
+static __attribute__((noinline)) void text_colour(struct RastPort *rp, struct TextFont *tf, const UBYTE *str,
+                                                  WORD count, UBYTE style)
+{
+    const struct ColorTextFont *cf = (const struct ColorTextFont *)tf;
+    const ULONG *loc = tf->tf_CharLoc;
+    const WORD *space = tf->tf_CharSpace, *kern = tf->tf_CharKern;
+    WORD i, smear, x0 = 0, x1 = 0, cx = 0, width, top, gy;
+    UBYTE d = cf->ctf_Depth > 8 ? 8 : cf->ctf_Depth, pl, *buf;
+    ULONG tbpr, size;
+    struct CTextCtx c;
+
+    smear = (style & FSF_BOLD) ? (tf->tf_BoldSmear ? tf->tf_BoldSmear : 1) : 0;
+    /* the extent, as text_general's */
+    for (i = 0; i < count; i++) {
+        UWORD idx = glyph_index(tf, str[i]);
+        WORD k = kern ? kern[idx] : 0, gx = cx + k, gw = (loc[idx] & 0xffff) + smear;
+        if (gx < x0) x0 = gx;
+        if (gx + gw > x1) x1 = gx + gw;
+        cx += k + (space ? space[idx] : tf->tf_XSize) + rp->TxSpacing;
+    }
+    width = cx;
+    if (width + smear > x1) x1 = width + smear;
+    if (width < x0) x0 = width;
+    if (style & FSF_ITALIC) {
+        x0 -= ITALIC_LEFT(tf);
+        x1 += tf->tf_Baseline / 2;
+    }
+    rp->cp_x += width;
+    if (x1 <= x0 || !d)
+        return;
+    tbpr = ((x1 - x0 + 7) >> 3) + 2;
+    size = tbpr * tf->tf_YSize;
+    if (!(buf = AllocVec(size * d + tbpr, MEMF_ANY | MEMF_CLEAR)))
+        return;
+    for (pl = 0; pl < d; pl++) {
+        const UBYTE *data = cf->ctf_CharData[pl];
+        UBYTE *tmpl = buf + pl * size;
+        if (!data)
+            continue;
+        cx = 0;
+        for (i = 0; i < count; i++) {
+            UWORD idx = glyph_index(tf, str[i]), bitoff = loc[idx] >> 16, bitw = loc[idx] & 0xffff;
+            WORD k = kern ? kern[idx] : 0, gx = cx + k - x0, sm;
+            for (gy = 0; bitw && gy < tf->tf_YSize; gy++)
+                for (sm = 0; sm <= smear; sm++)
+                    or_bits(tmpl + gy * tbpr, gx + sm, data + (ULONG)gy * tf->tf_Modulo, bitoff, bitw);
+            cx += k + (space ? space[idx] : tf->tf_XSize) + rp->TxSpacing;
+        }
+        if (style & FSF_ITALIC)
+            for (gy = 0; gy < tf->tf_YSize; gy++) {
+                WORD dd = tf->tf_Baseline - gy;
+                row_shift(tmpl + gy * tbpr, tbpr, dd >= 0 ? dd / 2 : -((1 - dd) / 2));
+            }
+    }
+    c.line = NULL;
+    c.lineRow = tf->tf_Baseline + 1;
+    if ((style & FSF_UNDERLINED) && c.lineRow < tf->tf_YSize) {
+        /* under the letters of all colours together */
+        UBYTE *line = buf + size * d;
+        ULONG b;
+        for (pl = 0; pl < d; pl++)
+            for (b = 0; b < tbpr; b++)
+                line[b] |= buf[pl * size + c.lineRow * tbpr + b];
+        row_underline(line, tbpr, 0, x1 - x0);
+        c.line = line;
+    }
+    top = rp->cp_y - tf->tf_Baseline;
+    c.rp = rp;
+    c.planes = buf;
+    c.bpr = tbpr;
+    c.size = size;
+    c.tx = rp->cp_x - width + x0;
+    c.ty = top;
+    c.d = d;
+    c.fg = cf->ctf_FgColor;
+    c.map = (cf->ctf_Flags & CTF_MAPCOLOR) && c.fg >= cf->ctf_Low && c.fg <= cf->ctf_High && !(c.fg >> d);
+    clip_rp(rp, c.tx, top, c.tx + (x1 - x0) - 1, top + tf->tf_YSize - 1, ctext_cb, &c);
+    FreeVec(buf);
 }
 
 /* Text(rp a1, string a0, count d0) */
@@ -3300,6 +3498,10 @@ LONG h_Text(struct Regs *r)
         return 0;
     if (!(tf = rp->Font) || count <= 0)
         return 1;
+    if (tf->tf_Style & FSF_COLORFONT) {
+        text_colour(rp, tf, str, count, rp->AlgoStyle & ~tf->tf_Style);
+        return 1;
+    }
     if (!(pool = text_buf_get(TEXT_POOLBUF)))
         return 1;
     style = rp->AlgoStyle & ~tf->tf_Style;
@@ -3456,9 +3658,13 @@ LONG h_BitMapScale(struct Regs *r)
     xd = a->bsa_XDestFactor; yd = a->bsa_YDestFactor;
     if (!xs || !ys || !xd || !yd)
         return 0;
-    /* the sizes it reports back are ScalerDiv()'s: rounded to nearest */
-    dw = (a->bsa_SrcWidth * xd + xs / 2) / xs;
-    dh = (a->bsa_SrcHeight * yd + ys / 2) / ys;
+    /* the sizes it reports back are ScalerDiv()'s: rounded to nearest when
+     * it makes larger; when smaller the ROM adds "source factor - 1 - half
+     * the other" instead, so a result is never 0 and often one more than
+     * the nearest (4 pixels at 3:1 are 2). Programs size their bitmap
+     * with ScalerDiv first. */
+    dw = (a->bsa_SrcWidth * xd + (xd < xs ? xs - 1 - xd / 2 : xs / 2)) / xs;
+    dh = (a->bsa_SrcHeight * yd + (yd < ys ? ys - 1 - yd / 2 : ys / 2)) / ys;
     a->bsa_DestWidth = dw;
     a->bsa_DestHeight = dh;
     surf_of(sb, &s);
@@ -4462,7 +4668,7 @@ LONG h_ScrollRasterBF(struct Regs *r)
 
 /* ---- chunky pen arrays ---------------------------------------------- */
 
-struct ArrCtx { UBYTE *buf; LONG bpr; WORD x0, y0; LONG count; };
+struct ArrCtx { UBYTE *buf; LONG bpr; WORD x0, y0; LONG count; UBYTE mask; };
 
 static void read_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
                     WORD ox, WORD oy, void *ctx)
@@ -4483,7 +4689,7 @@ static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     struct ArrCtx *c = ctx;
     struct Surf s;
     WORD y, w = bx1 - bx0 + 1;
-    if (p->bpp == 1 && p->pix) {
+    if (p->bpp == 1 && p->pix && c->mask == 0xff) {
         /* pens as they are: a row at a time straight into the bitmap, no
          * call per row (WritePixelArray8 and WriteChunkyPixels of 100x100,
          * P96Speed's case) */
@@ -4498,7 +4704,7 @@ static void write_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     surf_from(p->bm, p, &s);
     for (y = by0; y <= by1; y++) {
         surf_write(&s, bx0, y, w, c->buf + (LONG)(y - oy - c->y0) * c->bpr + (bx0 - ox - c->x0),
-                   0xff);
+                   c->mask);
         c->count += w;
     }
 }
@@ -4508,6 +4714,9 @@ static LONG rw_array(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1,
 {
     struct ArrCtx c;
     c.buf = array; c.bpr = bpr; c.x0 = x0; c.y0 = y0; c.count = 0;
+    /* the write mask counts, as in the ROM (it blits through the RastPort);
+     * the draw mode does not */
+    c.mask = rp->Mask;
     clip_rp(rp, x0, y0, x1, y1, write ? write_cb : read_cb, &c);
     return c.count;
 }
