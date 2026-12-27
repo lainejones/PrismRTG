@@ -333,7 +333,8 @@ static int gfx_test(ULONG id, ULONG secs)
     printf("PrismScreen: drawn\n");
     {
         /* Anything graphics.library drew that Prism did not intercept went
-         * into the screen bitmap's dummy plane: report where. */
+         * into the dummy plane, which the screen's bitmap shares with all the
+         * others (their drawing shows too): report where. */
         struct BitMap *bm = s->RastPort.BitMap;
         UBYTE *pl = bm->Planes[0];
         WORD y, x, first = -1, last = -1, n = 0;

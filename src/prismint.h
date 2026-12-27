@@ -128,8 +128,8 @@ ULONG vram_free_bytes(struct PrismCard *c, ULONG *largest);
  *
  * A Prism bitmap is an ordinary struct BitMap, so code that knows nothing
  * about Prism can't crash on it: every Planes[] pointer aims at one
- * harmless chip-RAM "dummy" plane (planar rendering we didn't intercept
- * lands there, invisibly). Flags bit 7 marks it and pad carries its index
+ * harmless chip-RAM "dummy" plane, shared by all (planar rendering we didn't
+ * intercept lands there, invisibly). Flags bit 7 marks it and pad carries its index
  * in Prism's table; both survive the struct being copied (Intuition keeps
  * its own copy in Screen->BitMap). The real pixels are 8-bit chunky, in
  * VRAM (screens) or fast RAM (off-screen friends).
@@ -151,7 +151,7 @@ struct PBitMap {
     UBYTE          fmt;         /* enum PrismFormat of the pixels        */
     UBYTE          inVram;
     ULONG          vramOff;
-    struct BitMap *dummy;       /* 1-plane chip bitmap behind Planes[]   */
+    struct BitMap *dummy;       /* shared 1-plane chip bitmap, Planes[]  */
     APTR           mem;         /* fast RAM block (off-screen bitmaps)   */
     UBYTE         *uploaded;    /* last successful device upload, shadows only */
     BOOL           uploadValid;
@@ -189,7 +189,7 @@ static inline __attribute__((always_inline)) struct PBitMap *pbm_get(const struc
      * copy of an earlier bitmap's struct carries the slot number) */
     if (i >= PBM_MAX || !(p = pbmTable[i]) || !p->dummy)
         return NULL;
-    /* a copy of the struct still points at the same dummy plane - or, for
+    /* a copy of the struct still points at its dummy plane - or, for
      * a bitmap made in a pixel format (see h_AllocBitMap), at its pixels */
     return (p->dummy->Planes[0] == bm->Planes[0] || (p->direct && bm->Planes[0] == p->pix))
            ? p : NULL;

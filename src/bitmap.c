@@ -244,9 +244,75 @@ BOOL pbm_prepare_mode(struct PrismCard *c)
     return TRUE;
 }
 
+/* ---- the chip plane ---------------------------------------------------
+ *
+ * The Planes[] of every Prism bitmap point at one plane of chip RAM, which
+ * all of them share: one each took w * h / 8 bytes, and clearing it at chip
+ * RAM's speed was nearly all the time of making a bitmap (13 ms for 890x800
+ * on a PiStorm).
+ * A bitmap too large for it gets a larger plane, which the next ones share.
+ * Those made before keep theirs, as copies of their struct BitMap have its
+ * address (Screen->BitMap); it goes with the last of them. */
+static struct ChipPlane {
+    struct ChipPlane *next;
+    struct BitMap    *bm;
+    ULONG             bytes;
+    ULONG             users;
+} *planes;
+
+static struct BitMap *plane_get(UWORD w, UWORD h)
+{
+    ULONG bytes = (((ULONG)w + 15) >> 4) * 2 * h;
+    struct ChipPlane *c, *best = NULL;
+
+    Forbid();
+    for (c = planes; c; c = c->next)
+        if (!best || c->bytes > best->bytes)
+            best = c;
+    if (best && best->bytes >= bytes) {
+        best->users++;
+        Permit();
+        return best->bm;
+    }
+    Permit();
+    if (!(c = AllocVec(sizeof(*c), MEMF_PUBLIC)))
+        return NULL;
+    if (!(c->bm = AllocBitMap(w, h, 1, BMF_CLEAR, NULL))) {
+        FreeVec(c);
+        return NULL;
+    }
+    c->bytes = bytes;
+    c->users = 1;
+    Forbid();
+    c->next = planes;
+    planes = c;
+    Permit();
+    return c->bm;
+}
+
+static void plane_put(const struct BitMap *bm)
+{
+    struct ChipPlane **at, *c;
+
+    Forbid();
+    for (at = &planes; (c = *at) && c->bm != bm; at = &c->next)
+        ;
+    if (c && !--c->users)
+        *at = c->next;
+    else
+        c = NULL;
+    Permit();
+    if (c) {
+        blit_settle();
+        FreeBitMap(c->bm);
+        FreeVec(c);
+    }
+}
+
 struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYTE format,
                         UWORD *penTab, BOOL vram, BOOL clear)
 {
+    static UWORD lastSlot = PBM_MAX - 1;
     struct PrismBoard *B = c->b;
     struct PBitMap *p;
     ULONG size;
@@ -277,8 +343,12 @@ struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYT
     pbm_fits(p);
 
     LOCK_FOR(p);
-    for (i = 0; i < PBM_MAX; i++)
-        if (!table[i]) { slot = i; break; }
+    /* each slot in turn: a stale copy of a freed bitmap's struct has its slot
+     * number and the shared plane, so the slot stays empty as long as it can */
+    for (i = 0; i < PBM_MAX; i++) {
+        UWORD s = (lastSlot + 1 + i) % PBM_MAX;
+        if (!table[s]) { lastSlot = slot = s; break; }
+    }
     if (slot < PBM_MAX) {
         table[slot] = p;               /* reserve the slot */
         used++;
@@ -316,14 +386,12 @@ struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYT
         p->pix = p->mem;
     }
 
-    /* the planar face: all planes alias one cleared chip plane */
-    if (!(p->dummy = AllocBitMap(w, h, 1, BMF_CLEAR, NULL)))
+    /* the planar face: all planes alias the shared chip plane */
+    if (!(p->dummy = plane_get(w, h)))
         goto fail;
     if (!(p->bm = AllocVec(sizeof(struct BitMap), MEMF_PUBLIC | MEMF_CLEAR)))
         goto fail;
     InitBitMap(p->bm, depth, w, h);
-    p->bm->BytesPerRow = p->dummy->BytesPerRow;
-    p->bm->Rows = p->dummy->Rows;
     for (i = 0; i < depth; i++)
         p->bm->Planes[i] = p->dummy->Planes[0];
     p->bm->Flags = BMF_PRISM;
@@ -356,10 +424,7 @@ void pbm_free(struct PBitMap *p)
     if (p->inVram)
         vram_free(p->card, p->vramOff);
     UNLOCK();
-    if (p->dummy) {
-        blit_settle();
-        FreeBitMap(p->dummy);
-    }
+    if (p->dummy) plane_put(p->dummy);
     if (p->bm) FreeVec(p->bm);
     if (p->mem) FreeVec(p->mem);
     if (p->uploaded) FreeVec(p->uploaded);

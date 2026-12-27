@@ -115,7 +115,8 @@ windows, a scrolling Shell and window moves restored from backing store.
   dummy plane, marked by `Flags` bit 7 + an index in `pad` (both survive Intuition copying the struct).
   Pixels are 8-bit chunky: screens in VRAM, friend bitmaps (`AllocBitMap` with a Prism friend: layers'
   backing store, Workbench's buffers) in fast RAM. Anything we fail to intercept draws into the dummy
-  plane, harmlessly and invisibly.
+  plane, harmlessly and invisibly. All bitmaps share that plane; one too large for it gets a larger
+  plane, and those made before keep theirs, whose address is in copies of their struct.
 * **Trampolines** (`src/stubs.S`): every rendering patch saves `d0-d7/a0-a6`, calls `h_<name>(regs)`;
   return 0 = fall through to the original untouched, 1 = handled. `call_regs()` lets a handler run the
   original first (pen allocation).

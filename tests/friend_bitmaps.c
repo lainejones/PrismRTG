@@ -15,7 +15,7 @@
 #include <proto/graphics.h>
 
 /* graphics.library: the planar dummy behind every Prism bitmap */
-static ULONG planarAllocs;
+static ULONG planarAllocs, planarLive;
 static void mock_InitBitMap(struct BitMap *bm, LONG depth, LONG w, LONG h)
 {
     memset(bm, 0, sizeof(*bm));
@@ -32,12 +32,14 @@ static struct BitMap *mock_AllocBitMap(ULONG w, ULONG h, ULONG depth, ULONG flag
     mock_InitBitMap(bm, depth, w, h);
     bm->Planes[0] = AllocVec((ULONG)bm->BytesPerRow * h, MEMF_CLEAR);
     planarAllocs++;
+    planarLive++;
     return bm;
 }
 static void mock_FreeBitMap(struct BitMap *bm)
 {
     if (!bm)
         return;
+    planarLive--;
     FreeVec(bm->Planes[0]);
     FreeVec(bm);
 }
@@ -107,6 +109,55 @@ static void planar(ULONG w, ULONG h, ULONG depth, ULONG flags, struct PBitMap *f
     assert(pbm_count() == n && planarAllocs == d);
 }
 
+/* One chip plane for all the bitmaps it is large enough for */
+static void one_plane(void)
+{
+    struct PBitMap *small, *screen, *inside, *wide, *tall, *next;
+    struct BitMap copy, stale;
+    ULONG made = planarAllocs;
+    PLANEPTR first;
+    UWORD i;
+
+    assert(!planarLive);
+    small = pbm_new(&cards[0], 64, 32, 8, PF_CLUT8, NULL, FALSE, TRUE);
+    copy = *small->bm;
+    first = copy.Planes[0];
+    assert(planarLive == 1);
+    /* larger: a plane of its own, and the first bitmap keeps its address */
+    screen = pbm_new(&cards[0], 160, 120, 8, PF_CLUT8, NULL, FALSE, TRUE);
+    assert(planarLive == 2 && screen->bm->Planes[0] != first);
+    assert(small->bm->Planes[0] == first && pbm_get(&copy) == small);
+    /* the next ones share the largest, in the shape they ask for */
+    inside = pbm_new(&cards[0], 50, 30, 4, PF_CLUT8, NULL, FALSE, TRUE);
+    wide = pbm_new(&cards[0], 1200, 16, 8, PF_CLUT8, NULL, FALSE, TRUE);    /* 2400 bytes, as 160x120 */
+    assert(planarAllocs == made + 2);
+    assert(inside->bm->Planes[0] == screen->bm->Planes[0] && inside->bm->Planes[3] == inside->bm->Planes[0]);
+    assert(!inside->bm->Planes[4] && inside->bm->BytesPerRow == 8 && inside->bm->Rows == 30);
+    assert(wide->bm->Planes[7] == screen->bm->Planes[0] && wide->bm->BytesPerRow == 150);
+    /* one row more does not fit */
+    tall = pbm_new(&cards[0], 160, 121, 8, PF_CLUT8, NULL, FALSE, TRUE);
+    assert(planarLive == 3 && tall->bm->Planes[0] != screen->bm->Planes[0]);
+    /* each goes with its last bitmap */
+    pbm_free(small);
+    assert(planarLive == 2 && !pbm_get(&copy));
+    pbm_free(screen);
+    pbm_free(inside);
+    assert(planarLive == 2 && pbm_get(wide->bm) == wide);
+    pbm_free(wide);
+    assert(planarLive == 1);
+    /* a stale copy is nobody's, though new bitmaps have its plane */
+    next = pbm_new(&cards[0], 160, 121, 8, PF_CLUT8, NULL, FALSE, TRUE);
+    stale = *next->bm;
+    pbm_free(next);
+    for (i = 0; i < 1000; i++) {
+        next = pbm_new(&cards[0], 160, 121, 8, PF_CLUT8, NULL, FALSE, TRUE);
+        assert(next->bm->Planes[0] == stale.Planes[0] && !pbm_get(&stale));
+        pbm_free(next);
+    }
+    pbm_free(tall);
+    assert(!planarLive && planarAllocs == made + 3);
+}
+
 int main(void)
 {
     struct PBitMap *screen, *deep, *wb16;
@@ -147,6 +198,7 @@ int main(void)
     pbm_free(deep);
     pbm_free(screen);
     assert(pbm_count() == 0);
-    puts("friend bitmaps: planar below the friend's depth, chunky at it, passed");
+    one_plane();
+    puts("friend bitmaps: planar below the friend's depth, chunky at it, one chip plane, passed");
     return 0;
 }
