@@ -161,7 +161,18 @@
              "Amiga. If Picasso96 is installed, the installer asks before it touches "
              "anything, and nothing of Picasso96 is ever deleted."))
 
-(if (= card "0")
+; no card of ours, but a board driver in LIBS:Prism that is not PrismRTG's:
+; another card's installer put it there, and PrismD tries it by itself
+(set otherdrv (getenv "PrismOtherDrivers"))
+(if (and (= card "0") (<> otherdrv ""))
+    (message "PrismRTG did not find one of the graphics cards it has drivers for, "
+             "but a driver for another card is installed in LIBS:Prism:\n\n"
+             "  " otherdrv "\n\n"
+             "PrismRTG will use it: it tries every driver in that drawer when it "
+             "starts, so nothing has to be set. The driver stays where it is.\n\n"
+             "It is not part of PrismRTG and has not been tested here. Holding the "
+             "left mouse button while booting always starts the Amiga without PrismRTG."))
+(if (and (= card "0") (= otherdrv ""))
     (if (not (askbool
             (prompt "No graphics card that PrismRTG knows was found in this Amiga.\n\n"
                     "PrismRTG drives the MNT ZZ9000, the Z3660's RTG output, the "

@@ -40,7 +40,10 @@ loading in every later one, and only a module newer than PrismD is refused
 A driver for another board is one C file built with
 `sh tools/mkdriver.sh NAME src/drv_name.c`; `BOARD=NAME` selects it, and
 with the board on Auto PrismD tries every other `.driver` in `LIBS:Prism`
-after its own. The minimal driver is a mode set and a display start;
+after its own. The installer looks there too: with none of the supplied
+cards in the machine but another card's `.driver` in `LIBS:Prism`, it names
+that driver and goes on instead of asking whether to install without a
+card. The minimal driver is a mode set and a display start;
 `src/drv_template.c` is the starting point,
 [docs/writing-a-driver.md](writing-a-driver.md) the guide, with
 `PrismTest` to check a driver before PrismD runs on it, and

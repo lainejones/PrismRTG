@@ -29,6 +29,12 @@
  *         ENV:PrismP96Card   for 12: the card driver, for P96CARD=
  *         ENV:PrismP96MonDir for 12: the monitor's drawer (DEVS:Monitors,
  *                            or the parked one), for P96MONITOR=
+ *         ENV:PrismOtherDrivers  board drivers in LIBS:Prism that are not
+ *                            PrismRTG's own (another card's installer put
+ *                            them there), "NAME.driver, NAME.driver", or "".
+ *                            PrismD tries them when it finds no card of
+ *                            its own, so "0 none" is not the whole answer
+ *                            when this is set
  *       and returns the same number as PrismCard.
  *
  *       It also looks for an installed Picasso96 (see p96_scan) and sets
@@ -462,6 +468,44 @@ static BOOL minimig_fixed(void)
     return FALSE;
 }
 
+/* The .driver files in LIBS:Prism that did not come with PrismRTG: the driver
+ * of a card PrismRTG does not know, put there by that card's own installer.
+ * PrismD, with the board on Auto, tries each of them after its own. */
+static void other_drivers(char *out, int size)
+{
+    static const char *const ours[] = { "PICASSO2", "ZZ9000", "Z3660", "P96", "UAEGFX", "SAGA",
+                                        "MINIMIG", "S3TRIO", NULL };
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR win = me->pr_WindowPtr;
+    BPTR lock;
+
+    out[0] = 0;
+    me->pr_WindowPtr = (APTR)-1;                    /* no drawer yet: no requester */
+    lock = Lock((STRPTR)"LIBS:Prism", ACCESS_READ);
+    me->pr_WindowPtr = win;
+    if (fib && lock && Examine(lock, fib)) {
+        while (ExNext(lock, fib)) {
+            int n = strlen(fib->fib_FileName), i;
+            BOOL own = FALSE;
+            if (fib->fib_DirEntryType > 0 || n < 8 || !same_nocase(fib->fib_FileName + n - 7, ".driver"))
+                continue;
+            for (i = 0; ours[i] && !own; i++) {
+                char name[24];
+                sprintf(name, "%s.driver", ours[i]);
+                own = same_nocase(fib->fib_FileName, name);
+            }
+            if (own || (int)strlen(out) + n + 3 > size)
+                continue;
+            if (out[0])
+                strcat(out, ", ");
+            strcat(out, fib->fib_FileName);
+        }
+    }
+    if (lock) UnLock(lock);
+    if (fib) FreeDosObject(DOS_FIB, fib);
+}
+
 static int detect(void)
 {
     static const char *names[] = { "", "Picasso II", "GBAPII++", "ZZ9000 (Zorro III)",
@@ -523,6 +567,13 @@ static int detect(void)
     setenv_str("PrismCard", num);
     setenv_str("PrismCardName", names[card]);
     setenv_str("PrismP96Mon", mon);
+    {
+        static char others[200];
+        other_drivers(others, sizeof(others));
+        setenv_str("PrismOtherDrivers", others);
+        if (others[0])
+            printf("PrismSetup: other drivers in LIBS:Prism: %s\n", others);
+    }
     {
         /* all of Picasso96, for the installer's question */
         static char list[400];
