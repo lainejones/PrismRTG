@@ -216,13 +216,13 @@ $(CHECK): $(addprefix $(O)/,$(CHECK_IN)) $(wildcard dist/check/*) LICENSE tools/
 	@sh tools/mkcheck.sh
 
 # the install floppy (needs amitools' xdftool) and the archive PrismUpdate
-# fetches, both from out/pkg
+# fetches, both from out/pkg; with the archive the PrismCheck kit's own
 floppy: $(ADF)
 $(ADF): $(PKG) dist/Disk.info tools/mkadf.sh
 	@sh tools/mkadf.sh
 
 package: $(LHA)
-$(LHA): $(PKG) tools/mklha.sh
+$(LHA): $(PKG) $(CHECK) tools/mklha.sh
 	@sh tools/mklha.sh
 
 # ---- extras ----------------------------------------------------------------

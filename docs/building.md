@@ -8,7 +8,8 @@ make -j$(nproc)
 
 (`./build.sh` does the same.) Output goes to `out/`, the release drawer to
 `out/pkg/PrismRTG`. `make drivers` builds only the board drivers, `make floppy`
-and `make package` the release's `.adf` and `.lha` in `out/`, `make check` runs
+and `make package` the release's `.adf` and `.lha` in `out/` (with the
+`PrismCheck` kit's own `.lha`), `make check` runs
 the host tests, `make clean` removes `out/`. The drawers are restaged
 when anything in them changed. The icons are finished `.info` files in `dist/`.
 
