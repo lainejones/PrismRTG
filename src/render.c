@@ -947,7 +947,7 @@ static inline void put_px(struct PBitMap *p, UBYTE *row, WORD x, UBYTE op, UBYTE
  * Zorro II is 16 bits wide and every bus cycle costs about the same
  * (~0.8 us on the A2000), so words and longs beat bytes. */
 
-static inline void vset8(UBYTE *q, UBYTE c, ULONG c4, LONG n)
+static inline __attribute__((always_inline)) void vset8(UBYTE *q, UBYTE c, ULONG c4, LONG n)
 {
     if (n >= 3) {
         if ((ULONG)q & 1) { *q++ = c; n--; }
@@ -958,14 +958,36 @@ static inline void vset8(UBYTE *q, UBYTE c, ULONG c4, LONG n)
         *q++ = c;
 }
 
-static inline void vset16(UWORD *q, UWORD c, ULONG c2, LONG n)
+/* vset8 for the line loops: the colour only as the long (one value less to
+ * keep in a register), and the end of the run handed back */
+static inline __attribute__((always_inline)) UBYTE *vrun8(UBYTE *q, ULONG c4, LONG n)
+{
+    if (n >= 3) {
+        if ((ULONG)q & 1) { *q++ = (UBYTE)c4; n--; }
+        if (n >= 4) {
+            /* the longs as move.l (a0)+ / dbra, in so many words: from C
+             * the compiler indexed every store (a 130-pixel run 8% slower
+             * on the 68030) */
+            WORD k = (WORD)(n >> 2) - 1;
+            __asm__ volatile ("1:\tmove.l %2,(%0)+\n\tdbra %1,1b"
+                              : "+a" (q), "+d" (k) : "d" (c4) : "cc", "memory");
+            n &= 3;
+        }
+        if (n >= 2) { *(UWORD *)q = (UWORD)c4; q += 2; n -= 2; }
+    }
+    for (; n > 0; n--)
+        *q++ = (UBYTE)c4;
+    return q;
+}
+
+static inline __attribute__((always_inline)) void vset16(UWORD *q, UWORD c, ULONG c2, LONG n)
 {
     for (; n >= 2; n -= 2, q += 2) *(ULONG *)q = c2;
     if (n) *q = c;
 }
 
 /* n bytes from fast RAM into VRAM */
-static inline void vcopy(UBYTE *d, const UBYTE *src, LONG n)
+static inline __attribute__((always_inline)) void vcopy(UBYTE *d, const UBYTE *src, LONG n)
 {
     if (((ULONG)d & 1) && n) { *d++ = *src++; n--; }
     for (; n >= 4; n -= 4, d += 4, src += 4) *(ULONG *)d = *(const ULONG *)src;
@@ -1945,13 +1967,14 @@ struct LineCtx {
  * clipping, one loop per pixel size, a single pointer walking VRAM. Same
  * pixels as line_solid's loops (brute-forced against them, as those were
  * against Bresenham). */
-static void line_fast(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UBYTE pen)
+static inline __attribute__((always_inline)) void line_fast_body(struct PBitMap *p, struct LineCtx *l,
+                                                                 WORD ox, WORD oy, UBYTE pen, const UBYTE b)
 {
     LONG x = l->x0 + ox, y = l->y0 + oy, x1 = l->x1 + ox, y1 = l->y1 + oy;
     LONG dx = x1 > x ? x1 - x : x - x1, dy = y1 > y ? y1 - y : y - y1;
     LONG rstep = y < y1 ? (LONG)p->bpr : -(LONG)p->bpr;
     BOOL right = x < x1;
-    UBYTE b = p->bpp, px[4] = { 0, 0, 0, 0 };
+    UBYTE px[4] = { 0, 0, 0, 0 };
     UBYTE *q = p->pix + y * p->bpr + x * b;
     UWORD w16 = 0;
     ULONG c4 = 0;
@@ -1980,14 +2003,27 @@ static void line_fast(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UB
             else       { m = D / twody + 2; rem = D - (m - 2) * twody; }
         }
         if (b == 1) {
-            for (;;) {
-                if (m > left) m = left;
-                if (right) { vset8(q, pen, c4, m); q += m; }
-                else       { q -= m; vset8(q + 1, pen, c4, m); }
-                if ((left -= m) <= 0) break;
-                q += rstep;
-                rem += r2; m = qq;
-                if (rem >= twody) { rem -= twody; m++; }
+            /* a loop for each direction: with the test inside, the compiler
+             * worked the direction out again for every run, from the stack */
+            if (right) {
+                for (;;) {
+                    if (m > left) m = left;
+                    q = vrun8(q, c4, m);
+                    if ((left -= m) <= 0) break;
+                    q += rstep;
+                    rem += r2; m = qq;
+                    if (rem >= twody) { rem -= twody; m++; }
+                }
+            } else {
+                for (;;) {
+                    if (m > left) m = left;
+                    q -= m;
+                    vrun8(q + 1, c4, m);
+                    if ((left -= m) <= 0) break;
+                    q += rstep;
+                    rem += r2; m = qq;
+                    if (rem >= twody) { rem -= twody; m++; }
+                }
             }
         } else if (b == 2) {
             for (;;) {
@@ -2024,7 +2060,7 @@ static void line_fast(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UB
         LONG dx2 = 2 * dx, dy2 = 2 * dy, err = dx2 - dy2 + 1, n, xs = right ? b : -(LONG)b;
         if (b == 1) {
             for (n = dy + 1; n; n--) {
-                *q = pen;
+                *q = (UBYTE)c4;
                 if (err > -dy) { err -= dy2; q += xs; }
                 err += dx2; q += rstep;
             }
@@ -2052,6 +2088,35 @@ static void line_fast(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UB
             }
         }
     }
+}
+
+/* line_fast_body once for each pixel size, each a function of its own.
+ * As one function inlined into line_cb the loops shared its registers
+ * with everything else there, and any change to line_cb moved their
+ * counters and colours onto the stack or into address registers (lines
+ * 5-20% slower on the 68030, a different set each time). On their own
+ * they compile the same whatever happens around them. */
+static __attribute__((noinline)) void line_fast8(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UBYTE pen)
+{
+    line_fast_body(p, l, ox, oy, pen, 1);
+}
+
+static __attribute__((noinline)) void line_fast16(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UBYTE pen)
+{
+    line_fast_body(p, l, ox, oy, pen, 2);
+}
+
+static __attribute__((noinline)) void line_fast24(struct PBitMap *p, struct LineCtx *l, WORD ox, WORD oy, UBYTE pen)
+{
+    line_fast_body(p, l, ox, oy, pen, p->bpp);
+}
+
+static inline __attribute__((always_inline)) void line_fast(struct PBitMap *p, struct LineCtx *l,
+                                                            WORD ox, WORD oy, UBYTE pen)
+{
+    if (p->bpp == 1)      line_fast8(p, l, ox, oy, pen);
+    else if (p->bpp == 2) line_fast16(p, l, ox, oy, pen);
+    else                  line_fast24(p, l, ox, oy, pen);
 }
 
 /* Solid line (every pixel the same colour, full write mask): the same
@@ -2090,7 +2155,9 @@ static __attribute__((noinline)) BOOL line_hw(struct PBitMap *p, WORD x, WORD y,
     return pbm_line(p, x, y, x1 - x, y1 - y, c) == PR_DONE;
 }
 
-static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
+/* The solid line a clip edge cuts: every pixel tested. Out of line, so the
+ * lines that need no clipping (nearly all) do not pay for its registers. */
+static __attribute__((noinline)) void line_clipped(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
                        WORD bx1, WORD by1, WORD ox, WORD oy, UBYTE pen)
 {
     WORD x = l->x0 + ox, y = l->y0 + oy, x1 = l->x1 + ox, y1 = l->y1 + oy;
@@ -2109,20 +2176,6 @@ static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
     UBYTE b = p->bpp, px[4] = { 0, 0, 0, 0 };
     UWORD w16 = 0;
     UBYTE *row = p->pix + (LONG)y * p->bpr;
-
-    /* nothing to clip? */
-    if ((x < x1 ? x : x1) >= bx0 && (x < x1 ? x1 : x) <= bx1 &&
-        (y < y1 ? y : y1) >= by0 && (y < y1 ? y1 : y) <= by1) {
-        /* long enough to be worth a blitter command (a board with a direct
-         * drawLine hook was offered the line already: line_direct) */
-        /* (only a board with a line op pays for the call; the rest of the
-         * board tests are line_hw's. The line loss once put down to register
-         * pressure here was libnix's memset - see the Makefile) */
-        if (p->inVram && (dx > 40 || dy > 40) && BOARD_CAN(p->bd, line) && line_hw(p, x, y, x1, y1, pen))
-            return;
-        line_fast(p, l, ox, oy, pen);
-        return;
-    }
 
     if (b == 1)      px[0] = pen;
     else if (b == 2) w16 = pixval(p, pen);
@@ -2223,6 +2276,30 @@ static void line_solid(struct PBitMap *p, struct LineCtx *l, WORD bx0, WORD by0,
  * what 5-6 CPU pixels do on a Zorro II bus. */
 #define LINE_SHORT_MIN 6
 
+static inline __attribute__((always_inline)) void line_solid(struct PBitMap *p, struct LineCtx *l,
+                                                             WORD bx0, WORD by0, WORD bx1, WORD by1,
+                                                             WORD ox, WORD oy, UBYTE pen)
+{
+    WORD x = l->x0 + ox, y = l->y0 + oy, x1 = l->x1 + ox, y1 = l->y1 + oy;
+    WORD dx = x1 > x ? x1 - x : x - x1, dy = y1 > y ? y1 - y : y - y1;
+
+    /* nothing to clip? */
+    if ((x < x1 ? x : x1) >= bx0 && (x < x1 ? x1 : x) <= bx1 &&
+        (y < y1 ? y : y1) >= by0 && (y < y1 ? y1 : y) <= by1) {
+        /* long enough to be worth a blitter command (a board with a direct
+         * drawLine hook was offered the line already: line_direct) */
+        /* (only a board with a line op pays for the call; the rest of the
+         * board tests are line_hw's. The line loss once put down to register
+         * pressure here was libnix's memset - see the Makefile) */
+        if (p->inVram && (dx > 40 || dy > 40) && BOARD_CAN(p->bd, line) && line_hw(p, x, y, x1, y1, pen))
+            return;
+        line_fast(p, l, ox, oy, pen);
+        return;
+    }
+
+    line_clipped(p, l, bx0, by0, bx1, by1, ox, oy, pen);
+}
+
 /* A board with a direct drawLine hook (the ZZ9000): a solid line that
  * needs no clipping goes straight to it, as 1.0 did - through the surface
  * layer the A4000 drew a fifth fewer lines. Out of line_solid on purpose:
@@ -2249,22 +2326,16 @@ static __attribute__((noinline)) BOOL line_direct(struct PBitMap *p, struct Line
     return !(p->bd->flags & PBF_ACCEL_BROKEN);
 }
 
-static void line_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
-                    WORD ox, WORD oy, void *ctx)
+/* Every line that is not a plain solid one: a pattern, COMPLEMENT or
+ * INVERSVID, a write mask, ONE_DOT. */
+static __attribute__((noinline)) void line_pattern(struct PBitMap *p, struct LineCtx *l,
+                                                   WORD bx0, WORD by0, WORD bx1, WORD by1,
+                                                   WORD ox, WORD oy)
 {
-    struct LineCtx *l = ctx;
     struct RastPort *rp = l->rp;
     WORD x = l->x0, y = l->y0, dx, dy, sx, sy, n = 0, rowy;
     LONG dx2, dy2, err, e2;
     UBYTE fg = rp->FgPen, bg = rp->BgPen;
-
-    /* solid pattern, plain JAM1/JAM2 drawing in the foreground pen */
-    if (l->ptrn == 0xffff && !l->oneDot && rp->Mask == 0xff && !(rp->DrawMode & (COMPLEMENT | INVERSVID))) {
-        if (p->bd->drawLine && line_direct(p, l, bx0, by0, bx1, by1, ox, oy, fg))
-            return;
-        line_solid(p, l, bx0, by0, bx1, by1, ox, oy, fg);
-        return;
-    }
 
     dx = l->x1 > x ? l->x1 - x : x - l->x1;
     dy = l->y1 > y ? l->y1 - y : y - l->y1;
@@ -2303,6 +2374,34 @@ static void line_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
     }
 }
 
+/* Only the choice of the loop: see line_fast8 for why each is a function
+ * of its own */
+static void line_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
+                    WORD ox, WORD oy, void *ctx)
+{
+    struct LineCtx *l = ctx;
+    struct RastPort *rp = l->rp;
+
+    /* solid pattern, plain JAM1/JAM2 drawing in the foreground pen */
+    if (l->ptrn == 0xffff && !l->oneDot && rp->Mask == 0xff && !(rp->DrawMode & (COMPLEMENT | INVERSVID))) {
+        UBYTE fg = rp->FgPen;
+        if (p->bd->drawLine && line_direct(p, l, bx0, by0, bx1, by1, ox, oy, fg))
+            return;
+        line_solid(p, l, bx0, by0, bx1, by1, ox, oy, fg);
+        return;
+    }
+    line_pattern(p, l, bx0, by0, bx1, by1, ox, oy);
+}
+
+/* What only a patterned or ONE_DOT line needs, out of do_draw: there it
+ * was paid by every solid line (with the rest of 1.5 beta 13's line work
+ * some 25 instructions a line, 3-6% of the 68030's lines). */
+static __attribute__((noinline)) void line_setup(struct RastPort *rp, struct LineCtx *l)
+{
+    l->cnt = rp->linpatcnt;
+    l->oneDot = (rp->Flags & ONE_DOT) != 0;
+}
+
 static void do_draw(struct RastPort *rp, WORD x1, WORD y1)
 {
     struct LineCtx l;
@@ -2311,17 +2410,22 @@ static void do_draw(struct RastPort *rp, WORD x1, WORD y1)
     l.rp = rp;
     l.x0 = x0; l.y0 = y0; l.x1 = x1; l.y1 = y1;
     l.ptrn = rp->LinePtrn;
-    l.cnt = rp->linpatcnt;
-    l.oneDot = (rp->Flags & ONE_DOT) != 0;
     /* Move() sets FRST_DOT and every Draw() clears it, so a polyline draws
      * each vertex once, with the segment that ends there. Only COMPLEMENT
      * can tell: drawn twice, a vertex flips back to the background. With
      * JAM2 as well the ROM draws it twice all the same. */
     l.skipFirst = !(rp->Flags & FRST_DOT) && (rp->DrawMode & (COMPLEMENT | JAM2)) == COMPLEMENT;
     rp->Flags &= ~FRST_DOT;
+    if (l.ptrn == 0xffff && !(rp->Flags & ONE_DOT)) {
+        l.cnt = 15;
+        l.oneDot = FALSE;
+    } else {
+        line_setup(rp, &l);
+    }
     /* The pattern runs on through a polyline: Move() starts it at bit 15,
      * each line takes it back by its longer side, so its last pixel and
-     * the next line's first share a bit (as in the ROM). */
+     * the next line's first share a bit (as in the ROM, which counts on
+     * for a solid line too). */
     {
         WORD dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;
         rp->linpatcnt -= dx > dy ? dx : dy;
