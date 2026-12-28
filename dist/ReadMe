@@ -48,6 +48,30 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 13
+  A program can put the monitor to sleep and wake it, as with CyberGraphX.
+  Thanks to flype44.
+  With screens of different sizes open, the mouse reaches the whole of the
+  larger one, and a narrow screen no longer moves sideways when dragged.
+  Thanks to flype44.
+  Drivers can show dragged screens of any depth, and videos on them, without
+  the CPU composing the picture. No driver here does yet. Thanks to flype44.
+  A video that starts while a screen is pulled down no longer makes the front
+  screen flash at the top.
+  ZZ9000: p96WritePixelArray is about four times faster for blue-first
+  pictures on 16-bit screens.
+  Screens opened with P96SA_NoSprite show no mouse pointer.
+  Pictures drawn through a mask are right on OS 3.1.4 and 3.2 with
+  interleaved bitmaps.
+  Patterned lines, inverted text, scaled bitmaps, write masks, underlined
+  text, colour fonts and fonts that run right to left are drawn as
+  graphics.library draws them.
+  The installer accepts a driver for another card in LIBS:Prism. Suggested by
+  fboldog.
+  The ARexx command SLEEP, sent twice before a mode change, no longer hangs.
+  PrismCheck, which tests a card and writes a report, is now a download of
+  its own on the release page.
+
 New in 1.5 beta 12
   CyberVision 64 and S3 Trio64: copies that combine source and destination
   (dragged windows, for example) are done by the card. Thanks to codewiz.
