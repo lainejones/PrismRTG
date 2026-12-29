@@ -309,6 +309,18 @@ static void plane_put(const struct BitMap *bm)
     }
 }
 
+/* A chip plane in use, by its address */
+static BOOL plane_shared(PLANEPTR pl)
+{
+    struct ChipPlane *c;
+
+    Forbid();
+    for (c = planes; c && c->bm->Planes[0] != pl; c = c->next)
+        ;
+    Permit();
+    return c != NULL;
+}
+
 struct PBitMap *pbm_new(struct PrismCard *c, UWORD w, UWORD h, UBYTE depth, UBYTE format,
                         UWORD *penTab, BOOL vram, BOOL clear)
 {
@@ -542,8 +554,12 @@ LONG h_FreeBitMap(struct Regs *r)
     struct PBitMap *p = pbm_get(bm);
 
     /* only the BitMap pbm_new handed out frees it (not a copy) */
-    if (!p || p->bm != bm)
-        return 0;
+    if (!p || p->bm != bm) {
+        /* a copy, or a second FreeBitMap: graphics.library would free the
+         * chip plane under all the bitmaps that share it */
+        return bm && (bm->Flags & BMF_PRISM) && (bm->pad & 0xf000) == PBM_PAD_MAGIC &&
+               plane_shared(bm->Planes[0]);
+    }
     pbm_free(p);
     return 1;
 }

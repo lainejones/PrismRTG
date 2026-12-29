@@ -154,6 +154,17 @@ static void one_plane(void)
         assert(next->bm->Planes[0] == stale.Planes[0] && !pbm_get(&stale));
         pbm_free(next);
     }
+    /* freed twice, or as a copy: graphics.library must not get the plane the
+     * others use */
+    {
+        struct Regs r;
+        memset(&r, 0, sizeof(r));
+        r.a[0] = (ULONG)&stale;
+        assert(h_FreeBitMap(&r) == 1);
+        copy = *tall->bm;
+        r.a[0] = (ULONG)&copy;
+        assert(h_FreeBitMap(&r) == 1 && pbm_get(tall->bm) == tall && planarLive == 1);
+    }
     pbm_free(tall);
     assert(!planarLive && planarAllocs == made + 3);
 }
