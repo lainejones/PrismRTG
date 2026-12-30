@@ -106,11 +106,16 @@ void gels_quit(void)
     ReleaseSemaphore(&gelLock);
 }
 
-/* Room for a w x h background in slot s, like rp's bitmap. */
+/* Room for a w x h background in slot s, like rp's bitmap. The slot's own from
+ * an earlier drag only if it is of the same format and board: a screen of
+ * another depth would have its colours turned into the old one's, and back. */
 static BOOL save_room(struct Saved *s, struct RastPort *rp, WORD w, WORD h)
 {
-    if (s->bm && s->bmW >= w && s->bmH >= h)
-        return TRUE;
+    if (s->bm && s->bmW >= w && s->bmH >= h) {
+        const struct PBitMap *had = pbm_get(s->bm), *p = pbm_get(rp->BitMap);
+        if (had && p && had->fmt == p->fmt && had->card == p->card)
+            return TRUE;
+    }
     if (s->bm)
         FreeBitMap(s->bm);
     s->bm = AllocBitMap(w, h, GetBitMapAttr(rp->BitMap, BMA_DEPTH), BMF_MINPLANES, rp->BitMap);

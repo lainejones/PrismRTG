@@ -3,7 +3,8 @@
 /* Bobs (gels.c): Workbench drags a Bob for each file. However many there are,
  * the screen under them comes back at the next DrawGList, two screens at
  * once too, and without memory a Bob may be missing but leaves nothing.
- * The screen is touched once a pass, by the finished picture: no flicker. */
+ * The screen is touched once a pass, by the finished picture: no flicker.
+ * The two screens are of different formats, and nothing goes from one to the other. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,10 +22,10 @@
 
 struct GfxBase *GfxBase = NULL;
 
-/* graphics.library: a bitmap here is a byte a pixel, in Planes[0] */
+/* graphics.library: a bitmap here is a byte a pixel, in Planes[0]; pad says which format it stands for */
 static LONG live, bitmapsLeft = -1;         /* allocated; how many more may be, -1: any number */
 static BOOL noMemory;
-static struct BitMap *mock_AllocBitMap(LONG w, LONG h)
+static struct BitMap *mock_AllocBitMap(LONG w, LONG h, UWORD format)
 {
     struct BitMap *bm;
     if (!bitmapsLeft)
@@ -35,6 +36,7 @@ static struct BitMap *mock_AllocBitMap(LONG w, LONG h)
     assert(bm);
     bm->BytesPerRow = w;
     bm->Rows = h;
+    bm->pad = format;
     bm->Planes[0] = (PLANEPTR)(bm + 1);
     live++;
     return bm;
@@ -59,7 +61,7 @@ static void *slots_AllocVec(ULONG size, ULONG flags)
 #undef ClipBlit
 #undef BltBitMapRastPort
 #undef BltMaskBitMapRastPort
-#define AllocBitMap(w, h, depth, flags, friend) mock_AllocBitMap(w, h)
+#define AllocBitMap(w, h, depth, flags, friend) mock_AllocBitMap(w, h, (friend)->pad)
 #define FreeBitMap(bm) mock_FreeBitMap(bm)
 #define GetBitMapAttr(bm, attr) 8
 #define InitBitMap(bm, depth, w, h) ((void)(w))
@@ -73,7 +75,8 @@ static void *slots_AllocVec(ULONG size, ULONG flags)
 #define pbm_get prismint_pbm_get
 #include "../src/prismint.h"
 #undef pbm_get
-#define pbm_get(bm) (bm)              /* every bitmap here is one of ours */
+static struct PBitMap ofFormat[2] = { { .fmt = 0 }, { .fmt = 1 } };
+#define pbm_get(bm) (&ofFormat[(bm)->pad])       /* every bitmap here is one of ours */
 #undef AllocVec
 #define AllocVec(size, flags) slots_AllocVec(size, flags)
 #include "../src/gels.c"
@@ -87,6 +90,7 @@ static void blit(const struct BitMap *s, LONG sx, LONG sy, struct BitMap *d, LON
     LONG x, y;
     if (d == watched)
         touches++;
+    assert(!s || s->pad == d->pad);
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++) {
             LONG fx = sx + x, fy = sy + y, tx = dx + x, ty = dy + y;
@@ -122,7 +126,7 @@ static WORD image[2];
 
 static void screen_open(struct Screen2 *s)
 {
-    s->bm = mock_AllocBitMap(SCREEN_W, SCREEN_H);
+    s->bm = mock_AllocBitMap(SCREEN_W, SCREEN_H, s - screens);
     memcpy(s->bm->Planes[0], before, sizeof(before));
     s->rp.BitMap = s->bm;
     s->rp.GelsInfo = &s->info;
