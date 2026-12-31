@@ -616,15 +616,19 @@ LONG h_MoveSprite(struct Regs *r)
          * sprite before it moves the screen (the pointer ran a step
          * behind). Issue #1, beta 5. */
         if (fs && r->a[0] == (LONG)&fs->ViewPort) {
-            /* a hot spot is a small offset up/left; mid-drag the sprite
-             * position is a step stale and gives something else */
+            /* a hot spot is a small offset, mostly up/left; mid-drag the
+             * sprite position is a step stale and gives something else. The
+             * image may start right of or below the mouse too: Intuition
+             * puts a SetPointer image one lores pixel right of its XOffset,
+             * and pointerclass takes offsets above 0. Leaving those out kept
+             * the hot spot of the pointer before (2026-12-31). */
             WORD h = y - fs->MouseY;
-            if (h > -64 && h <= 0)              /* sprites go up to 64 rows */
+            if (h > -64 && h < 16)              /* sprites go up to 64 rows */
                 hot = h;
             /* across, Intuition counts in the pointer's resolution: 4 a
              * pixel for a lores pointer, 2 for a hires one */
             h = spriteX - fs->MouseX;
-            if (h > -64 * hotUnit && h <= 0)
+            if (h > -64 * hotUnit && h < 16 * hotUnit)
                 hotX = h / hotUnit;
         }
         if (ptrMirror && fs == ptrMirror) {

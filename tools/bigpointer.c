@@ -4,7 +4,7 @@
  * bigpointer - a 64x64 pointer on a window, for a test of pointers larger
  * than a board's sprite.
  *
- *   bigpointer [SECS=10] [SIZE=64] [PEN=1] [XOFF=0] [YOFF=0] [LORES|HIRES]
+ *   bigpointer [SECS=10] [SIZE=64] [PEN=1] [XOFF=0] [YOFF=0] [LORES|HIRES|OLD] [SIZEGAD]
  *
  * Opens a window on the Workbench and gives it a solid square pointer of
  * SIZE pixels (two planes, pen 1 = the screen's sprite colour 17) through
@@ -12,9 +12,13 @@
  * is smaller than SIZE must show it through PrismRTG's software pointer.
  * XOFF, YOFF: where the square is from the hot spot (0 or less). LORES,
  * HIRES: the resolution it asks for, as Pointer preferences do; the
- * screen's own without.
+ * screen's own without. OLD: the pointer is set with SetPointer, as programs
+ * from before OS 3.0 do (16 pixels wide, SIZE rows, in chip RAM). SIZEGAD:
+ * the window has a size gadget, over which Intuition (3.2) shows its own
+ * pointer in place of the window's.
  */
 #include <exec/types.h>
+#include <exec/memory.h>
 #include <intuition/intuition.h>
 #include <intuition/pointerclass.h>
 #include <graphics/gfx.h>
@@ -29,12 +33,13 @@ struct GfxBase *GfxBase;
 
 int main(void)
 {
-    static const char *template = "SECS/K/N,SIZE/K/N,PEN/K/N,XOFF/K,YOFF/K,LORES/S,HIRES/S";
-    LONG args[7] = { 0 }, xoff = 0, yoff = 0;
+    static const char *template = "SECS/K/N,SIZE/K/N,PEN/K/N,XOFF/K,YOFF/K,LORES/S,HIRES/S,OLD/S,SIZEGAD/S";
+    LONG args[9] = { 0 }, xoff = 0, yoff = 0;
     struct RDArgs *rda;
     struct Window *win = NULL;
     struct BitMap *bm = NULL;
     APTR ptr = NULL;
+    UWORD *old = NULL;
     ULONG secs = 10, size = 64, pen = 1, x, y;
     int rc = 20;
 
@@ -68,9 +73,27 @@ int main(void)
             }
         }
     win = OpenWindowTags(NULL, WA_Left, 100, WA_Top, 100, WA_Width, 400, WA_Height, 300,
-                         WA_Title, (ULONG)"bigpointer", WA_Flags, WFLG_DRAGBAR | WFLG_ACTIVATE,
+                         WA_Title, (ULONG)"bigpointer", WA_Flags, WFLG_DRAGBAR | WFLG_ACTIVATE | (args[8] ? WFLG_SIZEGADGET : 0),
+                         WA_MinWidth, 100, WA_MinHeight, 60, WA_MaxWidth, ~0UL, WA_MaxHeight, ~0UL,
                          WA_IDCMP, IDCMP_CLOSEWINDOW, TAG_DONE);
     if (!win) { printf("bigpointer: no window\n"); goto out; }
+    if (args[7]) {
+        /* sprite data: two control words, a word of each plane a row, two zero words */
+        UWORD rows = size;
+        if (!(old = AllocMem((rows + 2) * 4, MEMF_CHIP | MEMF_CLEAR))) goto out;
+        for (y = 0; y < rows; y++) {
+            BOOL edge = y == 0 || y == rows - 1;
+            old[2 + y * 2] = edge ? 0 : (pen & 1) ? 0x7ffe : 0;
+            old[3 + y * 2] = edge ? 0xffff : (pen & 2) ? 0xffff : 0x8001;
+        }
+        SetPointer(win, old, rows, 16, xoff, yoff);
+        printf("bigpointer: 16x%u SetPointer pointer for %lu s\n", rows, (unsigned long)secs);
+        fflush(stdout);
+        Delay(secs * 50);
+        ClearPointer(win);
+        rc = 0;
+        goto out;
+    }
     ptr = NewObject(NULL, (STRPTR)"pointerclass", POINTERA_BitMap, (ULONG)bm, POINTERA_WordWidth, (size + 15) / 16,
                     POINTERA_XOffset, xoff, POINTERA_YOffset, yoff,
                     POINTERA_XResolution, args[5] ? POINTERXRESN_140NS : args[6] ? POINTERXRESN_70NS : POINTERXRESN_SCREENRES,
@@ -87,6 +110,7 @@ out:
     if (ptr) DisposeObject(ptr);
     if (win) CloseWindow(win);
     if (bm) FreeBitMap(bm);
+    if (old) FreeMem(old, (size + 2) * 4);
     if (GfxBase) CloseLibrary((struct Library *)GfxBase);
     if (IntuitionBase) CloseLibrary((struct Library *)IntuitionBase);
     FreeArgs(rda);
