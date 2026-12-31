@@ -129,6 +129,25 @@ enum PrismResult board_pattern(struct PrismBoard *b,const struct PrismSurface *d
         return PR_DECLINED;
     return finish(b,b->ops->pattern(b,d,x,y,w,h,rows,nrows,xoff,yoff,fg,bg,tr));
 }
+/* s NULL: a constant colour. Else a surface of d's format, and inside one
+ * surface the two rectangles apart. */
+enum PrismResult board_blend(struct PrismBoard *b,const struct PrismSurface *d,
+    const struct PrismSurface *s,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,
+    ULONG colour,UBYTE alpha)
+{
+    if (!board_rect(d,dx,dy,w,h) || d->bpp < 2 || !alpha || alpha == 255 || !ready(b,d))
+        return PR_DECLINED;
+    if (s) {
+        if (!board_rect(s,sx,sy,w,h) || s->format != d->format || !ready(b,s))
+            return PR_DECLINED;
+        if (s->offset == d->offset && sx < dx+w && dx < sx+w && sy < dy+h && dy < sy+h)
+            return PR_DECLINED;
+    }
+    /* a driver built before the operation existed has a shorter table */
+    if (!b->ops || offsetof(struct PrismOps, blend) >= b->opsSize || !b->ops->blend)
+        return PR_DECLINED;
+    return finish(b,b->ops->blend(b,d,s,sx,sy,dx,dy,w,h,colour & 0xffffffUL,alpha));
+}
 
 /* ---- defaults for the optional board callbacks --------------------------
  * A driver with only setMode and setDisplayStart gets these. */

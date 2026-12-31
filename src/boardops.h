@@ -83,6 +83,24 @@ struct PrismOps {
     enum PrismResult (*pattern)(struct PrismBoard *, const struct PrismSurface *,
         UWORD, UWORD, UWORD, UWORD, const UWORD *, UWORD, UWORD, UWORD,
         ULONG, ULONG, BOOL);
+    /* Added in 1.6: a rectangle blended into the destination with one
+     * alpha for all of it (a tint, a fade step, a blit with a global
+     * alpha). src is a surface of the destination's format, its rectangle
+     * at sx, sy not overlapping the destination's - or NULL, and then
+     * every pixel's source is colour, 0x00RRGGBB (not a pixel: the blend
+     * works on 8-bit channels). alpha is 1 to 254; 0 and 255 never reach
+     * the driver. Never an 8-bit surface.
+     * The result must be the CPU's, to the bit (cgx.c's blend, div.h's
+     * blend1): each pixel's red, green and blue as 8-bit values - a 5-bit
+     * channel v is (v << 3) | (v >> 2), a 6-bit one (v << 2) | (v >> 4) -
+     * then per channel (d * (255 - alpha) + s * alpha) / 255 rounded to
+     * the nearest, and the top 5 or 6 bits of that stored. The unused or
+     * alpha byte of a 32-bit pixel stays as it is. A board that blends by
+     * another rule, or in 5-bit channels, declines (no writes): the same
+     * picture on every board is worth more than the speed. */
+    enum PrismResult (*blend)(struct PrismBoard *, const struct PrismSurface *,
+        const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD,
+        ULONG, UBYTE);            /* dst, src or NULL, sx, sy, dx, dy, w, h, colour, alpha */
 #ifdef PRISM_ABI_PROBE
     BOOL (*future)(struct PrismBoard *);     /* test only: an operation added later */
 #endif
@@ -113,6 +131,8 @@ enum PrismResult board_ellipse(struct PrismBoard *, const struct PrismSurface *,
     WORD, WORD, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG);
 enum PrismResult board_pattern(struct PrismBoard *, const struct PrismSurface *,
     UWORD, UWORD, UWORD, UWORD, const UWORD *, UWORD, UWORD, UWORD, ULONG, ULONG, BOOL);
+enum PrismResult board_blend(struct PrismBoard *, const struct PrismSurface *,
+    const struct PrismSurface *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, ULONG, UBYTE);
 /* The bytes of one plane's row. An interleaved bitmap's BytesPerRow spans
  * all its planes; graphics.library doesn't mark it in Flags (GetBitMapAttr
  * works it out), what tells it is the planes lying a row apart. */

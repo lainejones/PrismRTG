@@ -971,6 +971,25 @@ enum PrismResult pbm_hw_pattern(struct PBitMap *p,UWORD x,UWORD y,UWORD w,UWORD 
     return pbm_result(p,board_pattern(B,&s,x,y,w,h,rows,nrows,xoff,yoff,fg,bg,tr),
         (ULONG)x*p->bpp,y,(ULONG)w*p->bpp,h);
 }
+/* A rectangle blended into d with one alpha: from s (a VRAM bitmap of d's
+ * format, or d itself with the rectangles apart) or, s NULL, with the
+ * colour c (0x00RRGGBB). Only the fast path, as pbm_hw_rop: the card reads
+ * the destination, so it must be what is in VRAM. */
+enum PrismResult pbm_hw_blend(struct PBitMap *d,struct PBitMap *s,UWORD sx,UWORD sy,
+    UWORD dx,UWORD dy,UWORD w,UWORD h,ULONG c,UBYTE alpha)
+{
+    struct PrismBoard *B = d->bd;
+    struct PrismSurface a,b;
+    if (!HW_FAST(d) || d->bpp < 2 || !BOARD_CAN(B, blend) || !hw_rect(d,dx,dy,w,h))
+        return PR_DECLINED;
+    hw_surface(d,&b);
+    if (!s)
+        return board_blend(B,&b,NULL,0,0,dx,dy,w,h,c,alpha);
+    if (s->bd != B || !s->inVram || s->fmt != d->fmt || !hw_rect(s,sx,sy,w,h))
+        return PR_DECLINED;
+    if (s == d) a = b; else hw_surface(s,&a);
+    return board_blend(B,&b,&a,sx,sy,dx,dy,w,h,c,alpha);
+}
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *src,struct PBitMap *p,
     UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,UBYTE mt,UBYTE mask)
 {

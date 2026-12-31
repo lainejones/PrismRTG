@@ -242,6 +242,28 @@ one band at a time, so a board that can repeat a pattern itself saves a
 clip pass and an upload per band. A rectangle the driver declines is
 drawn the old way.
 
+`blend` (optional, from 1.6, called only through `BOARD_CAN`) blends a
+rectangle into the destination with one alpha for the whole rectangle:
+`ProcessPixelArray`'s tint today, fades and blits with a global alpha
+later. The source is another surface of the destination's format (the
+rectangles never overlap) or, with a `NULL` source, one colour given as
+`0x00RRGGBB`. Alpha is 1 to 254; 0 and 255 never reach the driver, and
+neither does an 8-bit surface.
+
+The pixels must be the CPU's, to the bit, so that a picture looks the
+same on every board and the drawing checks pass with and without the
+operation:
+
+1. Take the pixel's red, green and blue as 8-bit values. A 5-bit channel
+   `v` becomes `(v << 3) | (v >> 2)`, a 6-bit one `(v << 2) | (v >> 4)`.
+2. Per channel: `(d * (255 - alpha) + s * alpha) / 255`, rounded to the
+   nearest (`blend1` in `src/div.h`).
+3. Store the top 5 or 6 bits of the result. The unused or alpha byte of
+   a 32-bit pixel stays as it is.
+
+A board that blends by another rule (alpha out of 256, or in 5-bit
+channels) declines, and PrismD draws it on the CPU.
+
 Results:
 
 | Result | Meaning | What PrismD does |

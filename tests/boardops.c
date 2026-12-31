@@ -36,9 +36,20 @@ static enum PrismResult mock_pattern(struct PrismBoard *b,const struct PrismSurf
            fg==0x1234 && bg==0x5678 && tr);
     calls++;return result;
 }
+static const struct PrismSurface *blend_src;
+static enum PrismResult mock_blend(struct PrismBoard *b,const struct PrismSurface *d,
+    const struct PrismSurface *s,UWORD sx,UWORD sy,UWORD dx,UWORD dy,UWORD w,UWORD h,
+    ULONG colour,UBYTE alpha)
+{
+    (void)b;
+    assert(d && s==blend_src && dx==8 && dy==4 && w==16 && h==12 && alpha==100);
+    if (s==d) assert(sx==40 && sy==4); else if (s) assert(sx==8 && sy==4); else assert(colour==0x123456);
+    calls++;return result;
+}
 int main(void)
 {
-    struct PrismOps ops={.fill=mock_fill,.copy=mock_copy,.ellipse=mock_ellipse,.pattern=mock_pattern};
+    struct PrismOps ops={.fill=mock_fill,.copy=mock_copy,.ellipse=mock_ellipse,.pattern=mock_pattern,
+        .blend=mock_blend};
     struct PrismBoard b;
     struct PrismSurface s={NULL,0,2048,128,64,16,PF_RGB565BE,2,PSF_VRAM},d=s;
     memset(&b,0,sizeof(b));b.ops=&ops;
@@ -76,6 +87,26 @@ int main(void)
     assert(board_pattern(&b,&s,8,4,16,12,pat4,4,3,4,0x1234,0x5678,TRUE)==PR_DECLINED && calls==5);
     b.opsSize=offsetof(struct PrismOps,pattern);
     assert(board_pattern(&b,&s,8,4,16,12,pat4,4,3,2,0x1234,0x5678,TRUE)==PR_DECLINED && calls==5);
+    /* blend: a colour (its top byte dropped) or a surface of the same format,
+     * alpha 1 to 254, never 8-bit, and inside one surface the rectangles apart */
+    b.opsSize=sizeof(ops);
+    assert(board_blend(&b,&s,NULL,0,0,8,4,16,12,0xff123456,100)==PR_DONE && calls==6);
+    assert(board_blend(&b,&s,NULL,0,0,8,4,16,12,0x123456,0)==PR_DECLINED);
+    assert(board_blend(&b,&s,NULL,0,0,8,4,16,12,0x123456,255)==PR_DECLINED);
+    assert(board_blend(&b,&s,NULL,0,0,8,4,16,61,0x123456,100)==PR_DECLINED && calls==6);
+    d=s;d.format=PF_CLUT8;d.bpp=1;
+    assert(board_blend(&b,&d,NULL,0,0,8,4,16,12,0x123456,100)==PR_DECLINED && calls==6);
+    blend_src=&s;
+    assert(board_blend(&b,&s,&s,40,4,8,4,16,12,0,100)==PR_DONE && calls==7);
+    assert(board_blend(&b,&s,&s,40,5,8,4,16,12,0,100)==PR_DECLINED);      /* source out of the surface */
+    assert(board_blend(&b,&s,&s,20,4,8,4,16,12,0,100)==PR_DECLINED);      /* overlapping */
+    d=s;d.format=PF_RGB565LE;
+    assert(board_blend(&b,&s,&d,40,4,8,4,16,12,0,100)==PR_DECLINED && calls==7);
+    d=s;d.offset=4096;blend_src=&d;                    /* another bitmap: the same place is fine */
+    assert(board_blend(&b,&s,&d,8,4,8,4,16,12,0,100)==PR_DONE && calls==8);
+    blend_src=NULL;
+    b.opsSize=offsetof(struct PrismOps,blend);
+    assert(board_blend(&b,&s,NULL,0,0,8,4,16,12,0x123456,100)==PR_DECLINED && calls==8);
     b.opsSize=0;calls=3;
     result=PR_RETRY;
     assert(board_fill(&b,&s,0,0,32,16,0)==PR_RETRY && calls==4);

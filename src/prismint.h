@@ -225,6 +225,8 @@ enum PrismResult pbm_hw_ellipse(struct PBitMap *, WORD, WORD, WORD, WORD, WORD, 
 enum PrismResult pbm_hw_copy_rows(struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD);
 enum PrismResult pbm_hw_pattern(struct PBitMap *, UWORD, UWORD, UWORD, UWORD, const UWORD *, UWORD, UWORD, UWORD,
                                 ULONG, ULONG, BOOL);
+enum PrismResult pbm_hw_blend(struct PBitMap *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD,
+                              ULONG, UBYTE);
 enum PrismResult pbm_hw_planar(const struct PrismPlanar *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD, UBYTE, UBYTE);
 enum PrismResult pbm_hw_planar_mask(const struct PrismPlanar *, struct PBitMap *, UWORD, UWORD, UWORD, UWORD, UWORD, UWORD,
                                     UBYTE, const UBYTE *, ULONG);

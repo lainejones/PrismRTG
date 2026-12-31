@@ -1243,6 +1243,17 @@ static void proc_cb(struct PBitMap *p, WORD bx0, WORD by0, WORD bx1, WORD by1,
 {
     struct ProcCtx *c = ctx;
     WORD x, y;
+    if (c->op == POP_TINT) {
+        /* one colour over the rectangle with one alpha: the card's, where
+         * its driver has a blend that gives blend()'s pixels (boardops.h) */
+        ULONG a = (ULONG)c->value >> 24 ? (ULONG)c->value >> 24 : 128;
+        if (a < 255 && (LONG)(bx1 - bx0 + 1) * (by1 - by0 + 1) >= 64 &&
+            pbm_hw_blend(p, NULL, 0, 0, bx0, by0, bx1 - bx0 + 1, by1 - by0 + 1,
+                         (ULONG)c->value & 0xffffff, (UBYTE)a) == PR_DONE) {
+            c->count += (LONG)(bx1 - bx0 + 1) * (by1 - by0 + 1);
+            return;
+        }
+    }
     if (c->op == POP_SETALPHA) {
         UBYTE ai = alpha_at(p->fmt);
         if (ai != 0xff && p->bpp == 4)
