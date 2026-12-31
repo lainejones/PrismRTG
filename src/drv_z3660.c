@@ -90,6 +90,8 @@ extern struct ExpansionBase *ExpansionBase;
 
 #define Z3_CURSOR_W     32            /* the firmware sprite is 32x48       */
 #define Z3_CURSOR_H     48
+#define Z3_CURSOR_PARK  1999          /* x and y below every mode's picture,
+                                       * in 12 bits when a mode doubles them */
 
 /* GFXData field offsets (#pragma pack(4) on the ARM side) */
 #define GD_OFFSET0   0
@@ -127,6 +129,9 @@ struct Z3Priv {
     ULONG panOffset;
     UBYTE monSwitch;       /* MS_* from the firmware                     */
     volatile UBYTE *ciab;  /* CIA-B port A (a test fixture points it elsewhere) */
+    BOOL spriteOn;         /* the firmware's sprite is switched on       */
+    BOOL curShown;         /* PrismD wants the pointer; else it is parked */
+    WORD curX, curY;       /* where, kept while it is parked             */
 };
 
 static struct Z3Priv z3priv;
@@ -545,6 +550,8 @@ static BOOL z3_CheckMode(struct PrismBoard *b, struct PrismMode *m)
     return z3_check(m, &cm, &o) >= 0;
 }
 
+static void z3_SpriteStart(struct PrismBoard *b);
+
 static BOOL z3_SetMode(struct PrismBoard *b, struct PrismMode *m)
 {
     struct Z3Priv *p = b->priv;
@@ -559,6 +566,8 @@ static BOOL z3_SetMode(struct PrismBoard *b, struct PrismMode *m)
     p->width = m->width;
     p->colormode = cm;
 
+    if (!p->spriteOn)
+        z3_SpriteStart(b);
     W32(b, REG_ORIG_RES, p->origRes);
     W32(b, REG_MODE, p->mode);
     z3_pan(b);
@@ -668,12 +677,7 @@ static void z3_CursorImage(struct PrismBoard *b, const UBYTE *img, const UBYTE *
     Permit();
 }
 
-static void z3_CursorShow(struct PrismBoard *b, BOOL on)
-{
-    W32(b, REG_SPRITE_SHOW, on ? 1 : 2);
-}
-
-static void z3_CursorMove(struct PrismBoard *b, WORD x, WORD y)
+static void z3_SpriteXY(struct PrismBoard *b, WORD x, WORD y)
 {
     struct Z3Priv *p = b->priv;
     Forbid();
@@ -685,10 +689,49 @@ static void z3_CursorMove(struct PrismBoard *b, WORD x, WORD y)
     Permit();
 }
 
+/* The firmware carries out show and hide at the next vertical blank, the
+ * hide last: a show in the same frame as a hide is lost, and positions are
+ * ignored until a show has been carried out (docs/z3660-hw.md 6). So the
+ * sprite is switched on once, with the first mode, and hiding the pointer
+ * parks it outside the picture: of two positions the later one counts. */
+static void z3_SpriteStart(struct PrismBoard *b)
+{
+    struct Z3Priv *p = b->priv;
+    ULONG n;
+    W32(b, REG_SPRITE_SHOW, 1);
+    z3_WaitVBlank(b);
+    for (n = 0; n < 200000 && R32(b, REG_VBLANK); n++) ;    /* carried out */
+    p->spriteOn = TRUE;
+    p->curShown = FALSE;
+    z3_SpriteXY(b, Z3_CURSOR_PARK, Z3_CURSOR_PARK);
+}
+
+static void z3_CursorShow(struct PrismBoard *b, BOOL on)
+{
+    struct Z3Priv *p = b->priv;
+    if (!on == !p->curShown)
+        return;                   /* PrismD repeats both, on moves and ticks */
+    p->curShown = on;
+    if (on)
+        z3_SpriteXY(b, p->curX, p->curY);
+    else
+        z3_SpriteXY(b, Z3_CURSOR_PARK, Z3_CURSOR_PARK);
+}
+
+static void z3_CursorMove(struct PrismBoard *b, WORD x, WORD y)
+{
+    struct Z3Priv *p = b->priv;
+    p->curX = x;
+    p->curY = y;
+    if (p->curShown)
+        z3_SpriteXY(b, x, y);
+}
+
 static void z3_Shutdown(struct PrismBoard *b)
 {
     struct Z3Priv *p = b->priv;
-    z3_CursorShow(b, FALSE);
+    W32(b, REG_SPRITE_SHOW, 2);
+    p->spriteOn = p->curShown = FALSE;
     if (p->monSwitch & (MS_CTS | MS_SEL))
         z3_SetSwitch(b, FALSE);          /* the Amiga's own picture */
 }
