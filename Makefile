@@ -111,7 +111,13 @@ $(DEP)/catalog.stamp: tools/prismprefs.c tools/prismsetup.c tools/mkcatalog.py |
 src/catalog_ids.h: $(DEP)/catalog.stamp
 	@test -f $@ || $(CATALOG_IDS) >/dev/null
 $(O)/PrismPrefs $(O)/PrismSetup: src/catalog_ids.h
-$(eval $(call prog,PrismPrefs,tools/prismprefs.c tools/tabs.c src/prefs.c src/catalog.c))
+# the tab row is a submodule, shared with other programs
+TABS = tools/GadToolsTabs/src
+$(TABS)/tabs.c:
+	@echo "$@ is missing. Run: git submodule update --init" >&2; exit 1
+# an out/ from before the submodule still names the old copy
+tools/tabs.c: ;
+$(eval $(call prog,PrismPrefs,tools/prismprefs.c $(TABS)/tabs.c src/prefs.c src/catalog.c,-I$(TABS)))
 
 ifeq ($(HAVE_AMISSL),y)
 UPDATE_SRC = tools/update/update.c tools/update/upd_prismrtg.c src/prefs.c

@@ -1,0 +1,3 @@
+[submodule "tools/GadToolsTabs"]
+	path = tools/GadToolsTabs
+	url = https://github.com/lainejones/GadToolsTabs.git

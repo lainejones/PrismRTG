@@ -209,7 +209,7 @@ callbacks so everything draws on the CPU (a diagnostic for the real GBAPII++). *
 `dbg()` return at once.
 
 `PrismPrefs` (`tools/prismprefs.c`) is a fixed-size GadTools window, font-sensitive, with four tabs
-(the tab row is `tools/tabs.c`, copied from PrismNet Prefs; each page's gadgets are a list of their
+(the tab row is the submodule `tools/GadToolsTabs`, first written for PrismNet Prefs; each page's gadgets are a list of their
 own, rebuilt on a tab change): **Modes** - the mode list (on/off, size, depth, refresh, and "live" for
 modes the running PrismD offers, found with `ModeNotAvailable`), Offered + Refresh for the selected
 mode, Width / Height / Set size for a custom slot; **Screens** - Promote screens, the Programs list with

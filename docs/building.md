@@ -1,8 +1,10 @@
 # Building PrismRTG
 
-Needs amiga-gcc (Bebbo) under WSL or Linux:
+Needs amiga-gcc (Bebbo) under WSL or Linux, and the submodule
+`tools/GadToolsTabs` (PrismPrefs' tabs):
 
 ```sh
+git submodule update --init
 make -j$(nproc)
 ```
 
