@@ -13,7 +13,8 @@ noted in every commit. With thanks to:
   written and tested on his own Z3660; the seven larger sizes (#14) and the
   Workbench staying on the card after a ScreenMode change (#15); and the
   S3 ViRGE/DX on a real card: its blanking, all 4 MB and its memory clock
-  (#53, #58).
+  (#53, #58); and the Z3660 pointer that stayed missing after a screen
+  without one (#92).
 * **Dimitris Panokostas** (midwan, author of Amiberry) - reviewed the UAE
   driver and found its `SetPanning` / `BitMapExtra` bug (#5), and made
   Amiberry's RTG hardware pointer the default (8.4.0) so PrismRTG shows a
