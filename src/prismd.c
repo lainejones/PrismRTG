@@ -2317,7 +2317,13 @@ struct PBitMap *screen_bitmap_hook(ULONG w, ULONG h, ULONG depth, ULONG flags)
      * here and Intuition falls back as for any mode it can't open. Passing
      * it on would give the screen a planar chip RAM bitmap on a Prism mode,
      * which nothing can show: the card is never told, and the monitor
-     * switch goes to the Amiga's own (black) video. */
+     * switch goes to the Amiga's own (black) video.
+     * After a refusal the mode stays pending on purpose: when Intuition
+     * tries again inside the same OpenScreen (the Workbench in Hires with
+     * four colours), that smaller bitmap is taken and the Workbench is on
+     * the card, where a machine with only the card's monitor can see it.
+     * A Kickstart that falls back in a call of its own gets a native
+     * screen instead (decided 2026-12-31). */
     big = !mr->spanHalf && big_screen(mr, &w, &h);
     if ((!big && (w > mr->m.width || h > mr->m.height)) || depth > mr->maxDepth) {
         dbg("  refused: the mode is %ux%u, depth up to %u\n", mr->m.width, mr->m.height,
