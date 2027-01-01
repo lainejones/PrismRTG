@@ -66,7 +66,9 @@ noted in every commit. With thanks to:
   (#78), pen 0 around `DisplayBeep()` (#79), Low Res pointers and pointer hot
   spots (#80), `WaitBOVP()` for drivers that can wait (#82), monitor sleep for
   programs (#83), dragged screens and their videos shown by the board (#84,
-  #86), and the mouse limits of screens of different sizes (#85).
+  #86), the mouse limits of screens of different sizes (#85), drags of more
+  than 16 files and drags without flicker (#87), one chip RAM plane for all
+  bitmaps (#88), and short sideways copies in VRAM (#89).
 * **LIV2** - found and fixed Viaduct's PC screen: a bitmap shallower than its
   PrismRTG friend is planar (#61); reported the Picasso II pointer colours, the
   software pointer flicker, and the software pointer that vanished while the

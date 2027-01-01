@@ -48,6 +48,19 @@ Using it
   Programs that ask for CyberGraphX or for the Picasso96 API get PrismRTG's
   own built-in cybergraphics.library and Picasso96API.library.
 
+New in 1.5 beta 14
+  Dragging more than 16 files or icons at once no longer leaves a trail of
+  them on the screen, and a drag no longer flickers. Thanks to flype44.
+  After a drag on an 8-bit screen, icons dragged on a 16- or 32-bit screen
+  keep the right colours behind them and move at full speed.
+  Bitmaps no longer take chip RAM each: they share one plane. A 1920x1080
+  screen or backdrop needs about 250 KB less of it, and opens faster.
+  Thanks to flype44.
+  Cards without a blitter: moving a window a few pixels to the side is no
+  longer slow. Thanks to flype44.
+  A mouse pointer whose picture sits right of or below the mouse (set with
+  SetPointer and an offset of 0, for example) is shown in its place.
+
 New in 1.5 beta 13
   A program can put the monitor to sleep and wake it, as with CyberGraphX.
   Thanks to flype44.
