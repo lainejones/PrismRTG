@@ -142,6 +142,8 @@ static const char *known(UWORD mfr, UBYTE prod)
     if (mfr == 0x1398 && prod == 5)  return "SAGA (Vampire V4) -> saga driver (test, BOARD=SAGA)";
     if (mfr == 0x1398 && prod == 8)  return "SAGA (Apollo A6000) -> saga driver (test, BOARD=SAGA)";
     if (mfr == 0x139c && prod == 0x30) return "MiSTer Minimig RTG -> minimig driver (BOARD=MINIMIG)";
+    if (mfr == 0x1400 && prod == 100) return "Warp RTG frame buffer -> warp driver (test, BOARD=WARP)";
+    if (mfr == 0x1400 && prod == 101) return "Warp RTG registers -> warp driver (test, BOARD=WARP)";
     return NULL;
 }
 
