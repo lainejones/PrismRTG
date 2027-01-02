@@ -32,6 +32,7 @@ same day. It is free software under the GPL.
 | GBAPII++ | Real card |
 | Z3660 accelerator, RTG output | Real card |
 | MiSTer, Minimig-AGA core | Real MiSTer |
+| MiniKick (not released yet) on a G4 Mac mini, with the driver that comes with it | Real Mac mini |
 | Apollo Vampire (SAGA), through its P96 driver | Real Vampire, by a user |
 | S3 ViRGE/DX on a PCI bridge (from 1.5 beta 1) | Real card |
 | S3 Trio64 and ViRGE on a PCI bridge (from 1.5 beta 1) | Emulator only |
