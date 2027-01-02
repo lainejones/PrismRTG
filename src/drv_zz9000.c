@@ -24,6 +24,7 @@
 #include <proto/expansion.h>
 #include "boardops.h"
 #include "div.h"
+#include "mmulib.h"
 
 extern struct ExpansionBase *ExpansionBase;
 
@@ -1322,6 +1323,65 @@ static void zz_RestoreState(struct PrismBoard *b)
             GD8(p, i, p->saved[i]);
 }
 
+/* The picture memory's cache mode on a 68060 under MMULib. mmu.library maps
+ * the whole board cache-inhibited and precise: the CPU waits for every write
+ * to end. Imprecise lets it go on while the store buffer writes: 18% more on
+ * plain writes and 42% on a colour conversion (A4000, 2027-01-01). Only the
+ * VRAM changes (and P2D's staging block at its end). The registers, the
+ * mailbox and the template area stay precise, and a precise access waits
+ * for the writes before it, so an operation never starts before its data is
+ * there. It stays that way until a reboot, also after PrismD has quit: a
+ * ZZ9000 on Zorro III offers Picasso96 the same (BIF_CACHEMODECHANGE).
+ * mmu.library is used only if it runs already: opening it from disk could
+ * set up an MMU nobody asked for. */
+static void zz_cache_mode(struct PrismBoard *b)
+{
+    static const struct TagItem done[] = { { TAG_DONE, 0 } };
+    const ULONG bit = MM_MAPP_IMPRECISE;
+    ULONG base = (ULONG)b->vram;
+    /* with P2D's own staging block right behind the bitmaps */
+    ULONG size = (b->vramSize + (zzpriv.p2dOff ? P2D_BLOCK : 0)) & ~0x1fffUL;
+    struct MMUContext *ctx[3];
+    BOOL ours = TRUE, ok = TRUE;
+    int c;
+
+    if (!(SysBase->AttnFlags & (1 << 7)) || !size)     /* AFB_68060 */
+        return;
+    Forbid();
+    mm_MMUBase = FindName(&SysBase->LibList, (STRPTR)"mmu.library")
+               ? OpenLibrary((STRPTR)"mmu.library", 43) : NULL;
+    Permit();
+    if (!mm_MMUBase)
+        return;
+    ctx[0] = mm_DefaultContext();
+    ctx[1] = ctx[0] ? mm_SuperContext(ctx[0]) : NULL;
+    ctx[2] = NULL;
+    if (ctx[0] && ctx[1]) {
+        mm_LockMMUContext(ctx[0]);
+        mm_LockMMUContext(ctx[1]);
+        /* both ends as we expect them, or somebody else's setting stays */
+        for (c = 0; c < 4; c++) {
+            ULONG at = (c & 1) ? base + size - 0x2000 : base;
+            ULONG p = mm_GetPropertiesA(ctx[c >> 1], at, (struct TagItem *)done);
+            if ((p & (MM_MMU_BAD | bit)) || !(p & MM_MAPP_CACHEINHIBIT))
+                ours = FALSE;
+        }
+        if (ours) {
+            for (c = 0; c < 2; c++)
+                ok &= mm_SetPropertiesA(ctx[c], bit, bit, base, size,
+                                        (struct TagItem *)done) != 0;
+            if (!ok)                    /* refused half way: all precise again */
+                for (c = 0; c < 2; c++)
+                    mm_SetPropertiesA(ctx[c], 0, bit, base, size, (struct TagItem *)done);
+            mm_RebuildTreesA(ctx);
+        }
+        mm_UnlockMMUContext(ctx[1]);
+        mm_UnlockMMUContext(ctx[0]);
+    }
+    CloseLibrary(mm_MMUBase);
+    mm_MMUBase = NULL;
+}
+
 static void zz_Shutdown(struct PrismBoard *b)
 {
     zz_SetSwitch(b, FALSE);
@@ -1451,6 +1511,7 @@ BOOL ZZ9000_Probe(struct PrismBoard *b)
     }
     b->saveState       = zz_SaveState;
     b->restoreState    = zz_RestoreState;
+    zz_cache_mode(b);
     return TRUE;
 }
 
